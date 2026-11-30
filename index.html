@@ -18,14 +18,13 @@
         <div>
           <span class="badge-pill">3D Route Studio • 60FPS MP4</span>
           <h1>MapStudio Video Creator</h1>
-          <p>Google Maps लिंक या शहर चुनें, AI से स्टॉप्स जनरेट करें और 60fps MP4 वीडियो एक्सपोर्ट करें</p>
+          <p>Google Maps लिंक या शहर चुनें, स्टॉप्स जोड़ें और 60fps MP4 वीडियो एक्सपोर्ट करें</p>
         </div>
         <button type="button" id="btn-reset-all" class="btn-ghost-sm" title="Reset settings">Reset</button>
       </header>
 
       <!-- Route Locations -->
       <section class="form-grid">
-        <!-- Start Location -->
         <div class="field-box">
           <label for="start-query">1. Starting Location (City / Google Maps Link / Lat,Lng)</label>
           <div class="autocomplete-wrap">
@@ -36,7 +35,6 @@
           <small id="start-coords-status" class="coords-hint">Location not set</small>
         </div>
 
-        <!-- Destination Location -->
         <div class="field-box">
           <label for="end-query">2. Destination Location (Default: Jaunpur)</label>
           <div class="autocomplete-wrap">
@@ -87,11 +85,11 @@
         </div>
       </section>
 
-      <!-- Intermediate Stops Manager (Auto-hidden in Flight mode) -->
+      <!-- Intermediate Stops Manager -->
       <section id="stops-section" class="stops-section">
         <div class="section-row">
           <div>
-            <h3>रास्ते के स्टॉप्स (AI / Manual Stops)</h3>
+            <h3>रास्ते के स्टॉप्स (AI / Paste / Manual Stops)</h3>
             <p class="sub-hint" id="stops-mode-hint">Train के लिए मुख्य स्टेशन और Road के लिए मुख्य कस्बे (1 शब्द हिंदी + km)</p>
           </div>
           <div class="stops-actions">
@@ -126,15 +124,6 @@
         </div>
 
         <div id="stops-container" class="stops-list"></div>
-      </section>
-
-      <!-- Optional Draggable Video Title -->
-      <section class="title-option-box">
-        <label class="checkbox-pill">
-          <input type="checkbox" id="toggle-video-title" />
-          <span>🏷️ Add Draggable Title Overlay (Optional)</span>
-        </label>
-        <input type="text" id="video-title-text" class="label-input hidden" placeholder="वीडियो टाइटल लिखें (स्टूडियो में इसे ड्रैग करके कहीं भी रख सकेंगे)..." />
       </section>
 
       <!-- Speed, Camera & Colors -->
@@ -216,11 +205,6 @@
           </div>
         </div>
 
-        <!-- Optional Draggable Title Badge -->
-        <div id="draggable-title-badge" class="draggable-title hidden" title="Drag to move anywhere on video">
-          <span id="draggable-title-content"></span>
-        </div>
-
         <!-- Export Recording Indicator -->
         <div id="recording-pill" class="recording-pill hidden">
           <span class="rec-dot"></span> Recording 60fps... <span id="rec-percent">0%</span>
@@ -283,6 +267,8 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://unpkg.com/@turf/turf@7.1.0/turf.min.js"></script>
   <script src="./api-client.js"></script>
+  <script src="./vehicle-sprites.js"></script>
+  <script src="./route-kinematics.js"></script>
   <script src="./map-engine.js"></script>
   <script src="./exporter.js"></script>
   <script src="./app.js"></script>
