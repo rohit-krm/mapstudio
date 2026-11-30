@@ -891,6 +891,7 @@ input[type="range"] {
 }
 
 .picker-search-bar {
+  position: relative;
   display: flex;
   gap: 8px;
   align-items: center;
