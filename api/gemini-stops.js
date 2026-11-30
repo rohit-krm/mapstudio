@@ -37,10 +37,10 @@ export default async function handler(req, res) {
     const isTrain = mode === 'train';
 
     const routeTypeInstruction = isTrain
-      ? 'This is a RAILWAY journey. Search Google for the exact railway line, stations, and halts between Start and Destination.'
-      : 'This is a ROAD / HIGHWAY journey. Search Google Maps / highway route details for the exact towns, markets (bazaars), crossings (chaurahas), and villages falling directly on the road route between Start and Destination.';
+      ? 'This is a RAILWAY journey. Identify the real railway stations / halts along the track between Start and Destination.'
+      : 'This is a ROAD / HIGHWAY journey. Identify the real towns, markets, and major road crossings along the highway between Start and Destination.';
 
-    const prompt = `Use Google Search to verify the real route and exact road/rail distances between:
+    const prompt = `Identify the real route and remaining distances between:
 Start: "${startName}" (${startCoords?.lat || ''}, ${startCoords?.lng || ''})
 Destination: "${endName}" (${endCoords?.lat || ''}, ${endCoords?.lng || ''})
 Total Route Distance: ${Number(totalDistanceKm).toFixed(1)} km
@@ -48,12 +48,11 @@ Transport Mode: ${mode.toUpperCase()}
 
 ${routeTypeInstruction}
 
-CRITICAL REQUIREMENTS:
-1. You MUST provide EXACTLY ${exactCount} intermediate stops along the route (do NOT return fewer than ${exactCount} stops). Space them evenly along the actual route from Start towards Destination so every ${exactCount} slot is filled with a real place on this path.
-2. Order the ${exactCount} stops strictly from Start towards Destination so "kmFromDest" decreases monotonically from the first stop down to the last stop.
-3. Every "name" MUST be in pure Hindi (Devanagari script) and MUST be ONLY ONE SHORT WORD (1 word only — e.g. "सतहरिया", "मछलीशहर", "सिकरारा", "बरसठी", "मड़ियाहूं"). Do NOT write two words or suffixes like "स्टेशन", "चौराहा", "बाजार".
-4. "kmFromDest" MUST be the accurate remaining distance in kilometers from that stop to "${endName}" (strictly between 0.5 and ${(Number(totalDistanceKm) - 0.5).toFixed(1)}).
-5. Output ONLY a valid JSON object (no markdown fences, no explanation):
+STRICT RULES:
+1. Return EXACTLY ${exactCount} intermediate stops ordered chronologically from Start towards Destination (so "kmFromDest" decreases strictly from first stop to last stop).
+2. Every "name" MUST be written in HINDI (Devanagari script ONLY, NEVER English letters) and MUST be ONLY ONE SHORT WORD (e.g. "पँवार", "सतहरिया", "मछलीशहर", "गुलज़ारगंज", "सिकरारा").
+3. "kmFromDest" MUST be the remaining distance in kilometers from that stop to "${endName}" (between 0.5 and ${(Number(totalDistanceKm) - 0.5).toFixed(1)}).
+4. Return ONLY valid JSON:
 {
   "stops": [
     { "name": "हिंदीनाम", "kmFromDest": 24.5 }
@@ -84,7 +83,6 @@ CRITICAL REQUIREMENTS:
     const parts = data?.candidates?.[0]?.content?.parts || [];
     const rawText = parts.map((p) => p.text || '').join('\n').trim();
 
-    // Extract JSON safely even if grounded response wraps it in markdown
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
     const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : { stops: [] };
     const rawStops = Array.isArray(parsed.stops) ? parsed.stops : [];
