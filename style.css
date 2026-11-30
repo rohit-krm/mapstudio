@@ -466,14 +466,6 @@ select:focus {
   font-weight: 700;
 }
 
-/* Optional Title Option Box */
-.title-option-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
 input[type="range"] {
   accent-color: var(--accent);
   cursor: pointer;
@@ -597,7 +589,6 @@ input[type="range"] {
   overflow: hidden;
 }
 
-/* Clean Frame Clipping (eliminates WebGL right-edge sub-pixel artifact) */
 .video-frame {
   position: relative;
   background: #04070d;
@@ -634,6 +625,7 @@ input[type="range"] {
   width: calc(100% + 2px);
   height: calc(100% + 2px);
   overflow: hidden;
+  background: #060b14;
 }
 
 #overlay-canvas {
@@ -645,7 +637,7 @@ input[type="range"] {
   z-index: 5;
 }
 
-/* Redesigned Telemetry HUD: Integer Speedometer + Mini Progress Bar */
+/* Telemetry HUD: Integer Speedometer + Mini Progress Bar */
 .telemetry-hud {
   position: absolute;
   top: 12px;
@@ -725,32 +717,6 @@ input[type="range"] {
   border-radius: 50%;
   transform: translate(-50%, -50%);
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.9);
-}
-
-/* Optional Draggable Title Badge */
-.draggable-title {
-  position: absolute;
-  top: 66px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 11;
-  background: rgba(9, 13, 22, 0.82);
-  backdrop-filter: blur(8px);
-  border: 1.5px solid rgba(0, 229, 255, 0.55);
-  color: #ffffff;
-  font-family: 'Noto Sans Devanagari', 'Inter', sans-serif;
-  font-size: 14px;
-  font-weight: 800;
-  padding: 7px 14px;
-  border-radius: 10px;
-  cursor: grab;
-  user-select: none;
-  white-space: nowrap;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
-}
-
-.draggable-title:active {
-  cursor: grabbing;
 }
 
 .recording-pill {
