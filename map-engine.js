@@ -8,9 +8,11 @@
   let routeLine = null;
   let totalKm = 0;
   let computedStops = [];
+  let sharpTurns = [];
   let wheelPhase = 0;
   let smoothedBearing = null;
   let smoothedScreenAngle = null;
+  let smoothedSteer = 0;
   let onCompleteCallback = null;
 
   // Brief Halt runtime state
@@ -51,30 +53,42 @@
       },
       layers: [
         {
+          id: 'base-backdrop',
+          type: 'background',
+          paint: {
+            'background-color': isNight ? '#060c18' : '#0f1c14'
+          }
+        },
+        {
           id: 'satellite-base',
           type: 'raster',
           source: 'esriSatellite',
           paint: isNight
             ? {
-                'raster-brightness-max': 0.34,
-                'raster-brightness-min': 0.02,
+                'raster-brightness-max': 0.36,
+                'raster-brightness-min': 0.03,
                 'raster-saturation': -0.35,
                 'raster-contrast': 0.25,
-                'raster-hue-rotate': 200
+                'raster-hue-rotate': 200,
+                'raster-fade-duration': 0
               }
             : {
                 'raster-brightness-max': 1,
                 'raster-brightness-min': 0,
                 'raster-saturation': 0.08,
                 'raster-contrast': 0.08,
-                'raster-hue-rotate': 0
+                'raster-hue-rotate': 0,
+                'raster-fade-duration': 0
               }
         },
         {
           id: 'place-labels',
           type: 'raster',
           source: 'esriLabels',
-          paint: { 'raster-opacity': isNight ? 0.65 : 0.85 }
+          paint: {
+            'raster-opacity': isNight ? 0.65 : 0.85,
+            'raster-fade-duration': 0
+          }
         }
       ]
     };
@@ -86,6 +100,7 @@
     lastTimestamp = null;
     smoothedBearing = null;
     smoothedScreenAngle = null;
+    smoothedSteer = 0;
     wheelPhase = 0;
     activeHaltStopIdx = -1;
     haltRemainingSec = 0;
@@ -113,6 +128,8 @@
       zoom: initialZoom,
       pitch: initialPitch,
       bearing: 0,
+      fadeDuration: 0,
+      maxTileCacheSize: 400,
       preserveDrawingBuffer: true,
       antialias: true,
       interactive: false
@@ -135,6 +152,10 @@
     routeLine = turf.lineString(coords);
     totalKm = Math.max(1, turf.length(routeLine, { units: 'kilometers' }));
 
+    sharpTurns = window.RouteKinematics
+      ? window.RouteKinematics.detectSharpTurns(routeLine, totalKm)
+      : [];
+
     if (state.mode === 'flight') {
       computedStops = [];
       return;
@@ -152,6 +173,7 @@
           kmFromDest,
           fraction,
           coord: pt.geometry.coordinates,
+          // Fixed side locked once per stop so labels NEVER jump or flip mid-video
           side: idx % 2 === 0 ? -1 : 1
         };
       })
@@ -313,60 +335,6 @@
     resizeOverlay();
   });
 
-  // Tight ~1-second Braking Curve before Stop + Highlight Detection
-  function evaluateKinematics(travelFrac) {
-    const edgeEase = Math.sin(Math.min(1, Math.max(0.015, travelFrac)) * Math.PI);
-    let factor = 0.25 + 0.75 * Math.pow(edgeEase, 0.42);
-    // Final arrival brake only in the last ~1 second before destination
-    let isBraking = travelFrac > 0.965;
-    let highlightedStopIdx = -1;
-
-    if (state.mode !== 'flight') {
-      // Tight approach radius (~1 to 1.2 seconds before reaching stop)
-      const approachRadius = 0.022;
-      const departRadius = 0.025;
-
-      for (let i = 0; i < computedStops.length; i++) {
-        const stop = computedStops[i];
-        const delta = stop.fraction - travelFrac;
-
-        if (delta >= 0 && delta < approachRadius) {
-          const norm = delta / approachRadius; // 1 -> 0
-          const minCrawl = state.stopBehavior === 'halt' ? 0.05 : 0.15;
-          const brakeCurve = minCrawl + (1 - minCrawl) * Math.pow(norm, 1.4);
-          if (brakeCurve < factor) {
-            factor = brakeCurve;
-            isBraking = true;
-          }
-          highlightedStopIdx = i;
-        } else if (delta < 0 && Math.abs(delta) < departRadius) {
-          // Smooth acceleration leaving stop (brake lights immediately OFF)
-          const norm = Math.abs(delta) / departRadius;
-          const minCrawl = state.stopBehavior === 'halt' ? 0.1 : 0.15;
-          const accelCurve = minCrawl + (1 - minCrawl) * Math.pow(norm, 0.75);
-          if (accelCurve < factor) {
-            factor = accelCurve;
-          }
-          if (Math.abs(delta) < 0.015) {
-            highlightedStopIdx = i;
-          }
-        }
-      }
-    }
-
-    if (activeHaltStopIdx !== -1) {
-      factor = 0;
-      isBraking = true;
-      highlightedStopIdx = activeHaltStopIdx;
-    }
-
-    return {
-      factor: Math.max(0, factor),
-      isBraking,
-      highlightedStopIdx
-    };
-  }
-
   function startLoop() {
     if (rafId) cancelAnimationFrame(rafId);
 
@@ -408,7 +376,13 @@
           }
 
           if (activeHaltStopIdx === -1) {
-            const kin = evaluateKinematics(travelFrac);
+            const kin = window.RouteKinematics.evaluateKinematics({
+              travelFrac,
+              state,
+              computedStops,
+              sharpTurns,
+              activeHaltStopIdx
+            });
             const stepScale = Math.max(0.14, kin.factor);
             progress += (dt / totalDuration) * stepScale;
           }
@@ -461,10 +435,16 @@
       currentSpeedKmh = 0;
     } else if (p <= 1 - outroShare) {
       travelFrac = Math.min(1, Math.max(0, (p - introShare) / travelShare));
-      camZoom = state.routeZoom;
-      camPitch = state.tilt;
+      const kin = window.RouteKinematics.evaluateKinematics({
+        travelFrac,
+        state,
+        computedStops,
+        sharpTurns,
+        activeHaltStopIdx
+      });
 
-      const kin = evaluateKinematics(travelFrac);
+      camZoom = Math.min(18.5, state.routeZoom + (kin.turnZoomBoost || 0));
+      camPitch = state.tilt;
       isBraking = kin.isBraking;
       highlightedStopIdx = kin.highlightedStopIdx;
 
@@ -484,28 +464,30 @@
 
     const coveredKm = totalKm * travelFrac;
     const currentPt = turf.along(routeLine, coveredKm, { units: 'kilometers' });
-    const stepAheadKm = Math.max(0.02, Math.min(0.22, totalKm * 0.01));
+
+    // Short 20m tangent lookahead so vehicle turns AT the exact corner, never prematurely
+    const tangentStepKm = Math.max(0.012, Math.min(0.035, totalKm * 0.0012));
     const lookAheadPt = turf.along(
       routeLine,
-      Math.min(totalKm, coveredKm + stepAheadKm),
+      Math.min(totalKm, coveredKm + tangentStepKm),
       { units: 'kilometers' }
     );
     const lookBehindPt = turf.along(
       routeLine,
-      Math.max(0, coveredKm - stepAheadKm),
+      Math.max(0, coveredKm - tangentStepKm),
       { units: 'kilometers' }
     );
 
     const rawBearing = turf.bearing(
-      coveredKm < totalKm - stepAheadKm ? currentPt : lookBehindPt,
-      coveredKm < totalKm - stepAheadKm ? lookAheadPt : currentPt
+      coveredKm < totalKm - tangentStepKm ? currentPt : lookBehindPt,
+      coveredKm < totalKm - tangentStepKm ? lookAheadPt : currentPt
     );
 
     if (smoothedBearing === null) {
       smoothedBearing = rawBearing;
     } else {
       const diff = ((rawBearing - smoothedBearing + 540) % 360) - 180;
-      smoothedBearing += diff * 0.1;
+      smoothedBearing += diff * 0.08;
     }
 
     if (coveredKm > 0.005) {
@@ -518,27 +500,32 @@
       center: currentPt.geometry.coordinates,
       zoom: camZoom,
       pitch: camPitch,
-      bearing: state.mode === 'flight' ? smoothedBearing * 0.2 : smoothedBearing * 0.42
+      bearing: state.mode === 'flight' ? smoothedBearing * 0.2 : smoothedBearing * 0.38
     });
 
+    // Compute exact screen-space tangent angle & steering wheel deflection
     const p1 = map.project(
-      coveredKm < totalKm - stepAheadKm ? currentPt.geometry.coordinates : lookBehindPt.geometry.coordinates
+      coveredKm < totalKm - tangentStepKm ? currentPt.geometry.coordinates : lookBehindPt.geometry.coordinates
     );
     const p2 = map.project(
-      coveredKm < totalKm - stepAheadKm ? lookAheadPt.geometry.coordinates : currentPt.geometry.coordinates
+      coveredKm < totalKm - tangentStepKm ? lookAheadPt.geometry.coordinates : currentPt.geometry.coordinates
     );
 
     const dx = p2.x - p1.x;
     const dy = p2.y - p1.y;
-    const rawScreenAngle = Math.hypot(dx, dy) > 0.001 ? Math.atan2(dy, dx) + Math.PI / 2 : 0;
+    const rawScreenAngle = Math.hypot(dx, dy) > 0.0005 ? Math.atan2(dy, dx) + Math.PI / 2 : 0;
 
     if (smoothedScreenAngle === null) {
       smoothedScreenAngle = rawScreenAngle;
+      smoothedSteer = 0;
     } else {
       let aDiff = rawScreenAngle - smoothedScreenAngle;
       while (aDiff > Math.PI) aDiff -= Math.PI * 2;
       while (aDiff < -Math.PI) aDiff += Math.PI * 2;
-      smoothedScreenAngle += aDiff * 0.25;
+
+      smoothedScreenAngle += aDiff * 0.34;
+      const targetSteer = Math.max(-0.55, Math.min(0.55, aDiff * 2.4));
+      smoothedSteer += (targetSteer - smoothedSteer) * 0.25;
     }
 
     const pct = Math.min(100, Math.max(0, travelFrac * 100));
@@ -551,15 +538,27 @@
     drawOverlay(
       currentPt.geometry.coordinates,
       smoothedScreenAngle,
+      smoothedSteer,
       travelFrac,
       currentSpeedKmh > 0,
       isBraking,
       highlightedStopIdx,
-      camZoom
+      camZoom,
+      camPitch
     );
   }
 
-  function drawOverlay(vehicleLngLat, screenAngleRad, travelFrac, isMoving, isBraking, highlightedStopIdx, camZoom) {
+  function drawOverlay(
+    vehicleLngLat,
+    screenAngleRad,
+    steerAngle,
+    travelFrac,
+    isMoving,
+    isBraking,
+    highlightedStopIdx,
+    camZoom,
+    camPitch
+  ) {
     const w = overlayCanvas.clientWidth;
     const h = overlayCanvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
@@ -569,16 +568,16 @@
     if (isNight) {
       const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.25, w / 2, h / 2, Math.max(w, h) * 0.75);
       vig.addColorStop(0, 'rgba(2, 6, 23, 0)');
-      vig.addColorStop(1, 'rgba(2, 6, 23, 0.42)');
+      vig.addColorStop(1, 'rgba(2, 6, 23, 0.38)');
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 1. Draw Intermediate Stops strictly clamped inside screen bounds
+    // 1. Draw Rock-Steady Intermediate Stops (never flips or jumps)
     if (state.mode !== 'flight' && camZoom >= 9.5) {
       computedStops.forEach((stop, idx) => {
         const screenPt = map.project(stop.coord);
-        if (screenPt.x < -80 || screenPt.x > w + 80 || screenPt.y < -80 || screenPt.y > h + 80) return;
+        if (screenPt.x < -90 || screenPt.x > w + 90 || screenPt.y < -90 || screenPt.y > h + 90) return;
 
         const passed = travelFrac >= stop.fraction - 0.005;
         const isPopped = idx === highlightedStopIdx;
@@ -586,14 +585,14 @@
       });
     }
 
-    // 2. Draw Start & Destination Bold Hindi Badges (also screen-clamped)
+    // 2. Draw Start & Destination Badges naturally at their geographic points (never sticky-clamped to top)
     const startPt = map.project(state.routeCoords[0]);
     const endPt = map.project(state.routeCoords[state.routeCoords.length - 1]);
 
     drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true, w, h);
     drawEndpointBadge(ctx, endPt.x, endPt.y, state.end.displayLabel, '#ef4444', false, w, h);
 
-    // 3. Draw Vehicle Centered at Screen Middle
+    // 3. Draw Realistic Vehicle with Steering Front Wheels & Body Lean
     const vPt = map.project(vehicleLngLat);
     const drawX = Number.isFinite(vPt.x) ? vPt.x : w / 2;
     const drawY = Number.isFinite(vPt.y) ? vPt.y : h / 2;
@@ -602,17 +601,22 @@
     ctx.translate(drawX, drawY);
     ctx.rotate(screenAngleRad);
 
-    if (state.mode === 'train') {
-      drawTrainSprite(ctx, wheelPhase, isNight);
-    } else if (state.mode === 'bus') {
-      drawBusSprite(ctx, wheelPhase, isMoving, isBraking, isNight);
-    } else if (state.mode === 'bike') {
-      drawBikeSprite(ctx, wheelPhase, isMoving, isBraking, isNight);
-    } else if (state.mode === 'flight') {
-      const altitude = Math.sin(travelFrac * Math.PI);
-      drawPlaneSprite(ctx, altitude);
-    } else {
-      drawCarSprite(ctx, wheelPhase, isMoving, isBraking, isNight);
+    const spriteOpts = {
+      phase: wheelPhase,
+      isMoving,
+      isBraking,
+      isNight,
+      steerAngle,
+      pitch: camPitch,
+      altitude: Math.sin(travelFrac * Math.PI)
+    };
+
+    if (window.VehicleSprites) {
+      if (state.mode === 'train') window.VehicleSprites.drawTrainSprite(ctx, spriteOpts);
+      else if (state.mode === 'bus') window.VehicleSprites.drawBusSprite(ctx, spriteOpts);
+      else if (state.mode === 'bike') window.VehicleSprites.drawBikeSprite(ctx, spriteOpts);
+      else if (state.mode === 'flight') window.VehicleSprites.drawPlaneSprite(ctx, spriteOpts);
+      else window.VehicleSprites.drawCarSprite(ctx, spriteOpts);
     }
 
     ctx.restore();
@@ -620,8 +624,10 @@
 
   function drawEndpointBadge(c, x, y, label, pinColor, isStart, canvasW, canvasH) {
     if (!label) return;
-    c.save();
+    // Skip drawing once point naturally leaves viewport so it never sticks to top HUD
+    if (y < -40 || y > canvasH + 40 || x < -100 || x > canvasW + 100) return;
 
+    c.save();
     c.beginPath();
     c.arc(x, y, 7, 0, Math.PI * 2);
     c.fillStyle = pinColor;
@@ -632,14 +638,13 @@
 
     c.font = '800 15px "Noto Sans Devanagari", "Inter", sans-serif';
     const textW = c.measureText(label).width;
-    const padX = 12;
-    const boxW = Math.min(canvasW - 24, textW + padX * 2);
+    const boxW = Math.min(canvasW - 24, textW + 24);
     const boxH = 30;
     const margin = 12;
 
+    // Only clamp horizontally so text stays readable; vertical follows map naturally
     const boxX = Math.max(margin, Math.min(canvasW - boxW - margin, x - boxW / 2));
-    const rawBoxY = isStart ? y + 12 : y - boxH - 12;
-    const boxY = Math.max(64, Math.min(canvasH - boxH - margin, rawBoxY));
+    const boxY = isStart ? y + 12 : y - boxH - 12;
 
     c.fillStyle = 'rgba(9, 13, 22, 0.88)';
     roundRect(c, boxX, boxY, boxW, boxH, 9);
@@ -656,63 +661,52 @@
     c.restore();
   }
 
-  // Screen-Safe Stop Marker: Auto-flips side & strictly clamps inside video frame so text NEVER clips!
-  function drawStopMarker(c, x, y, name, preferredSide, passed, isPopped, canvasW, canvasH) {
+  // Rock-Steady Stop Badge anchored smoothly above flag (never flips sides or jumps)
+  function drawStopMarker(c, x, y, name, side, passed, isPopped, canvasW, canvasH) {
     c.save();
 
-    const flagX = x + preferredSide * 10;
+    const flagX = x + side * 8;
     const flagY = y - 15;
 
     // Roadside Flag Pole & Pennant
     c.strokeStyle = '#f8fafc';
     c.lineWidth = 2;
     c.beginPath();
-    c.moveTo(flagX, y + 4);
+    c.moveTo(flagX, y + 3);
     c.lineTo(flagX, flagY);
     c.stroke();
 
     c.fillStyle = passed || isPopped ? '#22c55e' : '#f59e0b';
     c.beginPath();
     c.moveTo(flagX, flagY);
-    c.lineTo(flagX + preferredSide * 11, flagY + 4);
+    c.lineTo(flagX + side * 11, flagY + 4);
     c.lineTo(flagX, flagY + 8);
     c.closePath();
     c.fill();
 
-    // Measure label size (slightly larger when highlighted, but strictly fitted inside screen width)
-    const fontSize = isPopped ? 14 : 12.5;
+    const fontSize = isPopped ? 13.5 : 12.5;
     c.font = `800 ${fontSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
     const checkPrefix = passed || isPopped ? '✓ ' : '';
     const displayText = `${checkPrefix}${name}`;
     const textW = c.measureText(displayText).width;
-    const padX = isPopped ? 10 : 8;
-    const boxW = Math.min(canvasW - 24, textW + padX * 2);
-    const boxH = isPopped ? 28 : 24;
+    const boxW = Math.min(canvasW - 24, textW + 18);
+    const boxH = isPopped ? 26 : 23;
     const margin = 12;
 
-    // Choose side with enough horizontal space; flip if preferred side overflows screen edge
-    let side = preferredSide;
-    if (side === 1 && flagX + 8 + boxW > canvasW - margin) {
-      side = -1;
-    } else if (side === -1 && flagX - 8 - boxW < margin) {
-      side = 1;
-    }
+    // Anchor gently biased toward its fixed side, strictly clamped inside left/right edges
+    const anchorX = flagX + side * (boxW * 0.32);
+    const boxX = Math.max(margin, Math.min(canvasW - boxW - margin, anchorX - boxW / 2));
+    // Place cleanly just above the flag tip so it never collides with vehicle or flips vertically
+    const boxY = flagY - boxH - 4;
 
-    let boxX = side === 1 ? flagX + 8 : flagX - boxW - 8;
-    // Final hard clamp so not even 1 pixel goes outside the left or right video border
-    boxX = Math.max(margin, Math.min(canvasW - boxW - margin, boxX));
-
-    // Keep vertically clear of top HUD (66px) and bottom edge
-    let boxY = y - boxH / 2;
-    // If vehicle is right under the badge when popped, nudge slightly downward/upward so vehicle doesn't cover text
-    if (isPopped && Math.abs(boxX + boxW / 2 - canvasW / 2) < boxW * 0.55) {
-      boxY = y + 26;
+    if (boxY < -35 || boxY > canvasH + 35) {
+      c.restore();
+      return;
     }
-    boxY = Math.max(66, Math.min(canvasH - boxH - margin, boxY));
 
     if (isPopped) {
-      c.shadowColor = 'rgba(34, 197, 94, 0.9)';
-      c.shadowBlur = 14;
+      c.shadowColor = 'rgba(34, 197, 94, 0.85)';
+      c.shadowBlur = 12;
     }
 
     c.fillStyle = isPopped
@@ -720,7 +714,7 @@
       : passed
       ? 'rgba(6, 78, 59, 0.92)'
       : 'rgba(15, 23, 42, 0.88)';
-    roundRect(c, boxX, boxY, boxW, boxH, 8);
+    roundRect(c, boxX, boxY, boxW, boxH, 7);
     c.fill();
 
     c.shadowBlur = 0;
@@ -732,389 +726,6 @@
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(displayText, boxX + boxW / 2, boxY + boxH / 2 + 1, boxW - 10);
-
-    c.restore();
-  }
-
-  function drawBrakeGlow(c, leftX, rightX, rearY, width, isBraking) {
-    if (!isBraking) return;
-    c.save();
-    c.shadowColor = '#ff1e1e';
-    c.shadowBlur = 16;
-    c.fillStyle = '#ff2a2a';
-    c.fillRect(leftX, rearY, width, 3.2);
-    c.fillRect(rightX, rearY, width, 3.2);
-
-    const rearGlow = c.createRadialGradient(0, rearY + 6, 1, 0, rearY + 6, 20);
-    rearGlow.addColorStop(0, 'rgba(239, 68, 68, 0.72)');
-    rearGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
-    c.fillStyle = rearGlow;
-    c.beginPath();
-    c.arc(0, rearY + 6, 20, 0, Math.PI * 2);
-    c.fill();
-    c.restore();
-  }
-
-  function drawCarSprite(c, phase, isMoving, isBraking, isNight) {
-    const vibX = isMoving ? Math.sin(phase * 14) * 0.25 : 0;
-    c.translate(vibX, 0);
-
-    const beamLen = isNight ? -92 : -56;
-    const beamSpread = isNight ? 28 : 18;
-    const beamAlpha = isNight ? 0.82 : 0.48;
-    const beamGrad = c.createLinearGradient(0, -21, 0, beamLen);
-    beamGrad.addColorStop(0, `rgba(254, 249, 195, ${beamAlpha})`);
-    beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
-    c.fillStyle = beamGrad;
-    c.beginPath();
-    c.moveTo(-8, -21);
-    c.lineTo(-beamSpread, beamLen);
-    c.lineTo(beamSpread, beamLen);
-    c.lineTo(8, -21);
-    c.closePath();
-    c.fill();
-
-    [
-      [-12.5, -14],
-      [9, -14],
-      [-12.5, 7],
-      [9, 7]
-    ].forEach(([wx, wy]) => {
-      c.fillStyle = '#090d16';
-      roundRect(c, wx, wy, 3.8, 8.5, 1.6);
-      c.fill();
-      const treadY = (phase * 12) % 6;
-      c.fillStyle = '#64748b';
-      c.fillRect(wx + 0.5, wy + 1 + treadY, 2.8, 1.4);
-    });
-
-    c.fillStyle = 'rgba(0, 0, 0, 0.45)';
-    roundRect(c, -9.5, -20, 21, 42, 6.5);
-    c.fill();
-
-    c.fillStyle = '#e2e8f0';
-    roundRect(c, -13, -9, 3.5, 2.5, 1);
-    c.fill();
-    roundRect(c, 9.5, -9, 3.5, 2.5, 1);
-    c.fill();
-
-    const bodyGrad = c.createLinearGradient(-10, -21, 10, 21);
-    bodyGrad.addColorStop(0, '#ffffff');
-    bodyGrad.addColorStop(0.5, '#f1f5f9');
-    bodyGrad.addColorStop(1, '#cbd5e1');
-    c.fillStyle = bodyGrad;
-    roundRect(c, -10.5, -21, 21, 42, 6.5);
-    c.fill();
-
-    c.lineWidth = 1.2;
-    c.strokeStyle = '#475569';
-    c.stroke();
-
-    c.fillStyle = '#0f172a';
-    c.beginPath();
-    c.moveTo(-8, -11);
-    c.lineTo(8, -11);
-    c.lineTo(7, -4);
-    c.lineTo(-7, -4);
-    c.closePath();
-    c.fill();
-
-    c.fillStyle = '#e2e8f0';
-    roundRect(c, -7.2, -3, 14.4, 12, 2.5);
-    c.fill();
-    c.fillStyle = '#1e293b';
-    roundRect(c, -5, -1.5, 10, 5.5, 1.5);
-    c.fill();
-
-    c.fillStyle = '#0f172a';
-    c.beginPath();
-    c.moveTo(-7, 10);
-    c.lineTo(7, 10);
-    c.lineTo(8, 15.5);
-    c.lineTo(-8, 15.5);
-    c.closePath();
-    c.fill();
-
-    c.fillStyle = '#fef08a';
-    c.fillRect(-8.5, -20.8, 4.5, 2);
-    c.fillRect(4, -20.8, 4.5, 2);
-
-    drawBrakeGlow(c, -9, 4, 18.8, 5, isBraking);
-  }
-
-  function drawBusSprite(c, phase, isMoving, isBraking, isNight) {
-    const vibX = isMoving ? Math.sin(phase * 12) * 0.2 : 0;
-    c.translate(vibX, 0);
-
-    const beamLen = isNight ? -105 : -68;
-    const beamSpread = isNight ? 32 : 22;
-    const beamAlpha = isNight ? 0.85 : 0.48;
-    const beamGrad = c.createLinearGradient(0, -32, 0, beamLen);
-    beamGrad.addColorStop(0, `rgba(254, 249, 195, ${beamAlpha})`);
-    beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
-    c.fillStyle = beamGrad;
-    c.beginPath();
-    c.moveTo(-10, -32);
-    c.lineTo(-beamSpread, beamLen);
-    c.lineTo(beamSpread, beamLen);
-    c.lineTo(10, -32);
-    c.closePath();
-    c.fill();
-
-    [
-      [-14.5, -22],
-      [10.5, -22],
-      [-14.5, 12],
-      [10.5, 12],
-      [-14.5, 22],
-      [10.5, 22]
-    ].forEach(([wx, wy]) => {
-      c.fillStyle = '#090d16';
-      roundRect(c, wx, wy, 4, 8, 1.5);
-      c.fill();
-      const treadY = (phase * 12) % 5;
-      c.fillStyle = '#64748b';
-      c.fillRect(wx + 0.6, wy + 1 + treadY, 2.8, 1.4);
-    });
-
-    c.fillStyle = 'rgba(0, 0, 0, 0.48)';
-    roundRect(c, -11.5, -31, 25, 64, 6);
-    c.fill();
-
-    c.fillStyle = '#f8fafc';
-    roundRect(c, -12.5, -32, 25, 64, 6);
-    c.fill();
-    c.lineWidth = 1.4;
-    c.strokeStyle = '#334155';
-    c.stroke();
-
-    c.fillStyle = '#f97316';
-    c.fillRect(-12, -22, 2.5, 48);
-    c.fillRect(9.5, -22, 2.5, 48);
-
-    c.fillStyle = '#0f172a';
-    roundRect(c, -10.5, -29.5, 21, 7.5, 2.5);
-    c.fill();
-
-    c.fillStyle = '#cbd5e1';
-    roundRect(c, -7, -14, 14, 13, 2.5);
-    c.fill();
-    roundRect(c, -7, 6, 14, 13, 2.5);
-    c.fill();
-
-    c.fillStyle = '#0f172a';
-    roundRect(c, -9.5, 26, 19, 3.5, 1.5);
-    c.fill();
-
-    c.fillStyle = '#fef08a';
-    c.fillRect(-10.5, -31.8, 5, 2);
-    c.fillRect(5.5, -31.8, 5, 2);
-
-    drawBrakeGlow(c, -11, 5.5, 29.8, 5.5, isBraking);
-  }
-
-  function drawTrainSprite(c, phase, isNight) {
-    const beamLen = isNight ? -115 : -72;
-    const beamAlpha = isNight ? 0.85 : 0.48;
-    const grad = c.createLinearGradient(0, -36, 0, beamLen);
-    grad.addColorStop(0, `rgba(224, 242, 254, ${beamAlpha})`);
-    grad.addColorStop(1, 'rgba(224, 242, 254, 0)');
-    c.fillStyle = grad;
-    c.beginPath();
-    c.moveTo(-6, -36);
-    c.lineTo(-22, beamLen);
-    c.lineTo(22, beamLen);
-    c.lineTo(6, -36);
-    c.closePath();
-    c.fill();
-
-    c.fillStyle = '#f8fafc';
-    roundRect(c, -9.5, -36, 19, 72, 7.5);
-    c.fill();
-    c.lineWidth = 1.5;
-    c.strokeStyle = '#0284c7';
-    c.stroke();
-
-    c.fillStyle = '#0284c7';
-    c.fillRect(-9, -25, 3, 56);
-    c.fillRect(6, -25, 3, 56);
-
-    c.fillStyle = '#0f172a';
-    roundRect(c, -6.5, -31, 13, 6.5, 3);
-    c.fill();
-
-    const pulse = Math.sin(phase * 4) * 1;
-    c.fillStyle = '#94a3b8';
-    roundRect(c, -5, -15, 10, 12, 2);
-    c.fill();
-    roundRect(c, -5, 9, 10, 15, 2);
-    c.fill();
-
-    c.strokeStyle = '#38bdf8';
-    c.lineWidth = 1.6;
-    c.beginPath();
-    c.moveTo(-6, 2 + pulse);
-    c.lineTo(6, 2 + pulse);
-    c.stroke();
-  }
-
-  function drawBikeSprite(c, phase, isMoving, isBraking, isNight) {
-    const lean = isMoving ? Math.sin(phase * 6) * 0.04 : 0;
-    c.rotate(lean);
-
-    const beamLen = isNight ? -85 : -54;
-    const beamAlpha = isNight ? 0.85 : 0.52;
-    const beamGrad = c.createLinearGradient(0, -21, 0, beamLen);
-    beamGrad.addColorStop(0, `rgba(254, 249, 195, ${beamAlpha})`);
-    beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
-    c.fillStyle = beamGrad;
-    c.beginPath();
-    c.moveTo(-4, -21);
-    c.lineTo(-20, beamLen);
-    c.lineTo(20, beamLen);
-    c.lineTo(4, -21);
-    c.closePath();
-    c.fill();
-
-    c.fillStyle = 'rgba(0, 0, 0, 0.42)';
-    roundRect(c, -6, -18, 14, 38, 6);
-    c.fill();
-
-    const treadY = (phase * 16) % 7;
-    c.fillStyle = '#090d16';
-    roundRect(c, -3.4, -21, 6.8, 11, 2.5);
-    c.fill();
-    roundRect(c, -3.4, 10, 6.8, 11, 2.5);
-    c.fill();
-
-    c.fillStyle = '#64748b';
-    c.fillRect(-2.4, -20 + treadY, 4.8, 1.6);
-    c.fillRect(-2.4, 11 + treadY, 4.8, 1.6);
-
-    c.strokeStyle = '#cbd5e1';
-    c.lineWidth = 3;
-    c.beginPath();
-    c.moveTo(-12, -9);
-    c.lineTo(12, -9);
-    c.stroke();
-
-    c.fillStyle = '#f97316';
-    roundRect(c, -6, -13, 12, 24, 5);
-    c.fill();
-    c.strokeStyle = '#9a3412';
-    c.lineWidth = 1.2;
-    c.stroke();
-
-    c.fillStyle = '#1e293b';
-    roundRect(c, -9.5, -4, 19, 11, 5);
-    c.fill();
-
-    c.strokeStyle = '#334155';
-    c.lineWidth = 3.2;
-    c.beginPath();
-    c.moveTo(-8, -2);
-    c.lineTo(-10.5, -9);
-    c.moveTo(8, -2);
-    c.lineTo(10.5, -9);
-    c.stroke();
-
-    c.beginPath();
-    c.arc(0, 0, 6.2, 0, Math.PI * 2);
-    c.fillStyle = '#ffffff';
-    c.fill();
-    c.strokeStyle = '#0f172a';
-    c.lineWidth = 1.5;
-    c.stroke();
-
-    c.beginPath();
-    c.arc(0, -1.5, 5, Math.PI * 1.15, Math.PI * 1.85);
-    c.strokeStyle = '#0284c7';
-    c.lineWidth = 2.5;
-    c.stroke();
-
-    if (isBraking) {
-      c.save();
-      c.shadowColor = '#ff1e1e';
-      c.shadowBlur = 14;
-      c.fillStyle = '#ff2a2a';
-      c.fillRect(-3, 19.2, 6, 2.8);
-      c.restore();
-    }
-  }
-
-  function drawPlaneSprite(c, altitude) {
-    const scale = 1 + altitude * 0.42;
-    const shadowOffsetX = 18 + altitude * 48;
-    const shadowOffsetY = 18 + altitude * 48;
-    const shadowAlpha = Math.max(0.14, 0.36 - altitude * 0.18);
-
-    c.save();
-    c.translate(shadowOffsetX, shadowOffsetY);
-    c.scale(0.85, 0.85);
-    c.fillStyle = `rgba(0, 0, 0, ${shadowAlpha})`;
-    c.beginPath();
-    c.moveTo(0, -24);
-    c.lineTo(28, 7);
-    c.lineTo(28, 11);
-    c.lineTo(0, 3);
-    c.lineTo(-28, 11);
-    c.lineTo(-28, 7);
-    c.closePath();
-    c.fill();
-    c.restore();
-
-    c.save();
-    c.scale(scale, scale);
-
-    c.fillStyle = '#e2e8f0';
-    c.beginPath();
-    c.moveTo(0, -11);
-    c.lineTo(30, 7);
-    c.lineTo(30, 11);
-    c.lineTo(0, 3);
-    c.lineTo(-30, 11);
-    c.lineTo(-30, 7);
-    c.closePath();
-    c.fill();
-    c.strokeStyle = '#94a3b8';
-    c.lineWidth = 1;
-    c.stroke();
-
-    c.fillStyle = '#475569';
-    roundRect(c, -14, -2, 4, 8, 1.5);
-    c.fill();
-    roundRect(c, 10, -2, 4, 8, 1.5);
-    c.fill();
-
-    c.fillStyle = '#cbd5e1';
-    c.beginPath();
-    c.moveTo(0, 15);
-    c.lineTo(11, 24);
-    c.lineTo(0, 21);
-    c.lineTo(-11, 24);
-    c.closePath();
-    c.fill();
-
-    c.fillStyle = '#ffffff';
-    roundRect(c, -4, -26, 8, 50, 4);
-    c.fill();
-    c.strokeStyle = '#64748b';
-    c.lineWidth = 1;
-    c.stroke();
-
-    c.fillStyle = '#0284c7';
-    roundRect(c, -2.4, -22, 4.8, 4.5, 1.8);
-    c.fill();
-
-    c.fillStyle = '#ef4444';
-    c.beginPath();
-    c.arc(-29.5, 8.5, 1.5, 0, Math.PI * 2);
-    c.fill();
-
-    c.fillStyle = '#22c55e';
-    c.beginPath();
-    c.arc(29.5, 8.5, 1.5, 0, Math.PI * 2);
-    c.fill();
 
     c.restore();
   }
@@ -1150,6 +761,7 @@
     lastTimestamp = null;
     smoothedBearing = null;
     smoothedScreenAngle = null;
+    smoothedSteer = 0;
     activeHaltStopIdx = -1;
     haltRemainingSec = 0;
     completedHaltIndices.clear();
@@ -1174,9 +786,12 @@
       const isNight = state.theme === 'night';
       const isFlight = state.mode === 'flight';
 
+      if (map.getLayer('base-backdrop')) {
+        map.setPaintProperty('base-backdrop', 'background-color', isNight ? '#060c18' : '#0f1c14');
+      }
       if (map.getLayer('satellite-base')) {
-        map.setPaintProperty('satellite-base', 'raster-brightness-max', isNight ? 0.34 : 1);
-        map.setPaintProperty('satellite-base', 'raster-brightness-min', isNight ? 0.02 : 0);
+        map.setPaintProperty('satellite-base', 'raster-brightness-max', isNight ? 0.36 : 1);
+        map.setPaintProperty('satellite-base', 'raster-brightness-min', isNight ? 0.03 : 0);
         map.setPaintProperty('satellite-base', 'raster-saturation', isNight ? -0.35 : 0.08);
         map.setPaintProperty('satellite-base', 'raster-contrast', isNight ? 0.25 : 0.08);
         map.setPaintProperty('satellite-base', 'raster-hue-rotate', isNight ? 200 : 0);
