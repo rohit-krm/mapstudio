@@ -176,7 +176,7 @@
       data: turf.lineString([state.routeCoords[0], state.routeCoords[0]])
     });
 
-    // Night Mode Golden Streetlights Glow along Road
+    // Night Mode Golden Streetlights Glow
     map.addLayer({
       id: 'night-streetlights-glow',
       type: 'line',
@@ -313,43 +313,41 @@
     resizeOverlay();
   });
 
-  // Smooth Physics Braking Curve + Highlight Detection near Stops
+  // Tight ~1-second Braking Curve before Stop + Highlight Detection
   function evaluateKinematics(travelFrac) {
-    // Smooth acceleration from start & deceleration at destination
     const edgeEase = Math.sin(Math.min(1, Math.max(0.015, travelFrac)) * Math.PI);
     let factor = 0.25 + 0.75 * Math.pow(edgeEase, 0.42);
-    let isBraking = travelFrac > 0.93;
+    // Final arrival brake only in the last ~1 second before destination
+    let isBraking = travelFrac > 0.965;
     let highlightedStopIdx = -1;
 
     if (state.mode !== 'flight') {
-      const approachRadius = 0.065;
-      const departRadius = 0.045;
+      // Tight approach radius (~1 to 1.2 seconds before reaching stop)
+      const approachRadius = 0.022;
+      const departRadius = 0.025;
 
       for (let i = 0; i < computedStops.length; i++) {
         const stop = computedStops[i];
-        const delta = stop.fraction - travelFrac; // +ve when approaching, -ve after passing
+        const delta = stop.fraction - travelFrac;
 
         if (delta >= 0 && delta < approachRadius) {
-          // Smooth braking curve approaching stop
           const norm = delta / approachRadius; // 1 -> 0
-          const minCrawl = state.stopBehavior === 'halt' ? 0.04 : 0.14;
-          const brakeCurve = minCrawl + (1 - minCrawl) * Math.pow(norm, 1.5);
+          const minCrawl = state.stopBehavior === 'halt' ? 0.05 : 0.15;
+          const brakeCurve = minCrawl + (1 - minCrawl) * Math.pow(norm, 1.4);
           if (brakeCurve < factor) {
             factor = brakeCurve;
             isBraking = true;
           }
-          if (delta < 0.025) {
-            highlightedStopIdx = i;
-          }
+          highlightedStopIdx = i;
         } else if (delta < 0 && Math.abs(delta) < departRadius) {
-          // Smooth acceleration leaving stop (brake lights OFF)
-          const norm = Math.abs(delta) / departRadius; // 0 -> 1
-          const minCrawl = state.stopBehavior === 'halt' ? 0.08 : 0.14;
-          const accelCurve = minCrawl + (1 - minCrawl) * Math.pow(norm, 0.8);
+          // Smooth acceleration leaving stop (brake lights immediately OFF)
+          const norm = Math.abs(delta) / departRadius;
+          const minCrawl = state.stopBehavior === 'halt' ? 0.1 : 0.15;
+          const accelCurve = minCrawl + (1 - minCrawl) * Math.pow(norm, 0.75);
           if (accelCurve < factor) {
             factor = accelCurve;
           }
-          if (Math.abs(delta) < 0.02) {
+          if (Math.abs(delta) < 0.015) {
             highlightedStopIdx = i;
           }
         }
@@ -382,7 +380,6 @@
         const outroShare = state.earthZoomOut ? 0.13 : 0;
         const travelShare = 1 - introShare - outroShare;
 
-        // Scales down to ultra-slow 5 km/h
         const safeSpeed = Math.max(5, state.maxSpeed);
         const baseTravelSec = Math.max(7, Math.min(75, (60 / safeSpeed) * 14));
         const totalDuration = baseTravelSec / travelShare;
@@ -390,7 +387,6 @@
         if (progress > introShare && progress < 1 - outroShare) {
           const travelFrac = (progress - introShare) / travelShare;
 
-          // Check if Brief Halt should trigger at a stop
           if (state.mode !== 'flight' && state.stopBehavior === 'halt') {
             if (activeHaltStopIdx !== -1) {
               haltRemainingSec -= dt;
@@ -401,10 +397,9 @@
               }
             } else {
               for (let i = 0; i < computedStops.length; i++) {
-                if (!completedHaltIndices.has(i) && Math.abs(travelFrac - computedStops[i].fraction) < 0.006) {
+                if (!completedHaltIndices.has(i) && Math.abs(travelFrac - computedStops[i].fraction) < 0.005) {
                   activeHaltStopIdx = i;
                   haltRemainingSec = Math.max(0.5, Math.min(5, Number(state.haltSeconds) || 1.5));
-                  // Snap cleanly onto stop fraction
                   progress = introShare + computedStops[i].fraction * travelShare;
                   break;
                 }
@@ -414,7 +409,7 @@
 
           if (activeHaltStopIdx === -1) {
             const kin = evaluateKinematics(travelFrac);
-            const stepScale = Math.max(0.12, kin.factor);
+            const stepScale = Math.max(0.14, kin.factor);
             progress += (dt / totalDuration) * stepScale;
           }
         } else {
@@ -546,7 +541,6 @@
       smoothedScreenAngle += aDiff * 0.25;
     }
 
-    // Update Integer Speedometer & Mini Progress Bar HUD
     const pct = Math.min(100, Math.max(0, travelFrac * 100));
     hudSpeed.textContent = Math.round(currentSpeedKmh);
     hudCovered.textContent = Math.round(coveredKm);
@@ -572,7 +566,6 @@
 
     const isNight = state.theme === 'night';
 
-    // Subtle atmospheric night vignette when Night Mode is active
     if (isNight) {
       const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.25, w / 2, h / 2, Math.max(w, h) * 0.75);
       vig.addColorStop(0, 'rgba(2, 6, 23, 0)');
@@ -581,7 +574,7 @@
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 1. Draw Intermediate Stops with Pop-Up Highlight when vehicle slows/halts
+    // 1. Draw Intermediate Stops strictly clamped inside screen bounds
     if (state.mode !== 'flight' && camZoom >= 9.5) {
       computedStops.forEach((stop, idx) => {
         const screenPt = map.project(stop.coord);
@@ -589,16 +582,16 @@
 
         const passed = travelFrac >= stop.fraction - 0.005;
         const isPopped = idx === highlightedStopIdx;
-        drawStopMarker(ctx, screenPt.x, screenPt.y, stop.name, stop.side, passed, isPopped);
+        drawStopMarker(ctx, screenPt.x, screenPt.y, stop.name, stop.side, passed, isPopped, w, h);
       });
     }
 
-    // 2. Draw Start & Destination Bold Hindi Badges
+    // 2. Draw Start & Destination Bold Hindi Badges (also screen-clamped)
     const startPt = map.project(state.routeCoords[0]);
     const endPt = map.project(state.routeCoords[state.routeCoords.length - 1]);
 
-    drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true);
-    drawEndpointBadge(ctx, endPt.x, endPt.y, state.end.displayLabel, '#ef4444', false);
+    drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true, w, h);
+    drawEndpointBadge(ctx, endPt.x, endPt.y, state.end.displayLabel, '#ef4444', false, w, h);
 
     // 3. Draw Vehicle Centered at Screen Middle
     const vPt = map.project(vehicleLngLat);
@@ -625,7 +618,7 @@
     ctx.restore();
   }
 
-  function drawEndpointBadge(c, x, y, label, pinColor, isStart) {
+  function drawEndpointBadge(c, x, y, label, pinColor, isStart, canvasW, canvasH) {
     if (!label) return;
     c.save();
 
@@ -640,10 +633,13 @@
     c.font = '800 15px "Noto Sans Devanagari", "Inter", sans-serif';
     const textW = c.measureText(label).width;
     const padX = 12;
-    const boxW = textW + padX * 2;
+    const boxW = Math.min(canvasW - 24, textW + padX * 2);
     const boxH = 30;
-    const boxX = x - boxW / 2;
-    const boxY = isStart ? y + 12 : y - boxH - 12;
+    const margin = 12;
+
+    const boxX = Math.max(margin, Math.min(canvasW - boxW - margin, x - boxW / 2));
+    const rawBoxY = isStart ? y + 12 : y - boxH - 12;
+    const boxY = Math.max(64, Math.min(canvasH - boxH - margin, rawBoxY));
 
     c.fillStyle = 'rgba(9, 13, 22, 0.88)';
     roundRect(c, boxX, boxY, boxW, boxH, 9);
@@ -656,23 +652,18 @@
     c.fillStyle = '#ffffff';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText(label, x, boxY + boxH / 2 + 1);
+    c.fillText(label, boxX + boxW / 2, boxY + boxH / 2 + 1, boxW - 12);
     c.restore();
   }
 
-  function drawStopMarker(c, x, y, name, side, passed, isPopped) {
+  // Screen-Safe Stop Marker: Auto-flips side & strictly clamps inside video frame so text NEVER clips!
+  function drawStopMarker(c, x, y, name, preferredSide, passed, isPopped, canvasW, canvasH) {
     c.save();
 
-    // Pop-up zoom & glow when vehicle arrives/slows at this stop
-    if (isPopped) {
-      c.translate(x, y);
-      c.scale(1.24, 1.24);
-      c.translate(-x, -y);
-    }
+    const flagX = x + preferredSide * 10;
+    const flagY = y - 15;
 
-    const flagX = x + side * 12;
-    const flagY = y - 16;
-
+    // Roadside Flag Pole & Pennant
     c.strokeStyle = '#f8fafc';
     c.lineWidth = 2;
     c.beginPath();
@@ -683,22 +674,44 @@
     c.fillStyle = passed || isPopped ? '#22c55e' : '#f59e0b';
     c.beginPath();
     c.moveTo(flagX, flagY);
-    c.lineTo(flagX + side * 12, flagY + 4);
-    c.lineTo(flagX, flagY + 9);
+    c.lineTo(flagX + preferredSide * 11, flagY + 4);
+    c.lineTo(flagX, flagY + 8);
     c.closePath();
     c.fill();
 
-    c.font = '700 12.5px "Noto Sans Devanagari", "Inter", sans-serif';
+    // Measure label size (slightly larger when highlighted, but strictly fitted inside screen width)
+    const fontSize = isPopped ? 14 : 12.5;
+    c.font = `800 ${fontSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
     const checkPrefix = passed || isPopped ? '✓ ' : '';
     const displayText = `${checkPrefix}${name}`;
     const textW = c.measureText(displayText).width;
-    const boxW = textW + 16;
-    const boxH = 24;
-    const boxX = side === 1 ? flagX + 8 : flagX - boxW - 8;
-    const boxY = y - boxH / 2;
+    const padX = isPopped ? 10 : 8;
+    const boxW = Math.min(canvasW - 24, textW + padX * 2);
+    const boxH = isPopped ? 28 : 24;
+    const margin = 12;
+
+    // Choose side with enough horizontal space; flip if preferred side overflows screen edge
+    let side = preferredSide;
+    if (side === 1 && flagX + 8 + boxW > canvasW - margin) {
+      side = -1;
+    } else if (side === -1 && flagX - 8 - boxW < margin) {
+      side = 1;
+    }
+
+    let boxX = side === 1 ? flagX + 8 : flagX - boxW - 8;
+    // Final hard clamp so not even 1 pixel goes outside the left or right video border
+    boxX = Math.max(margin, Math.min(canvasW - boxW - margin, boxX));
+
+    // Keep vertically clear of top HUD (66px) and bottom edge
+    let boxY = y - boxH / 2;
+    // If vehicle is right under the badge when popped, nudge slightly downward/upward so vehicle doesn't cover text
+    if (isPopped && Math.abs(boxX + boxW / 2 - canvasW / 2) < boxW * 0.55) {
+      boxY = y + 26;
+    }
+    boxY = Math.max(66, Math.min(canvasH - boxH - margin, boxY));
 
     if (isPopped) {
-      c.shadowColor = 'rgba(34, 197, 94, 0.85)';
+      c.shadowColor = 'rgba(34, 197, 94, 0.9)';
       c.shadowBlur = 14;
     }
 
@@ -706,19 +719,19 @@
       ? 'rgba(5, 150, 105, 0.96)'
       : passed
       ? 'rgba(6, 78, 59, 0.92)'
-      : 'rgba(15, 23, 42, 0.86)';
-    roundRect(c, boxX, boxY, boxW, boxH, 7);
+      : 'rgba(15, 23, 42, 0.88)';
+    roundRect(c, boxX, boxY, boxW, boxH, 8);
     c.fill();
 
     c.shadowBlur = 0;
     c.lineWidth = isPopped ? 1.8 : 1.2;
-    c.strokeStyle = isPopped ? '#ffffff' : passed ? '#22c55e' : 'rgba(255,255,255,0.28)';
+    c.strokeStyle = isPopped ? '#ffffff' : passed ? '#22c55e' : 'rgba(255,255,255,0.3)';
     c.stroke();
 
     c.fillStyle = isPopped ? '#ffffff' : passed ? '#86efac' : '#f8fafc';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText(displayText, boxX + boxW / 2, boxY + boxH / 2 + 1);
+    c.fillText(displayText, boxX + boxW / 2, boxY + boxH / 2 + 1, boxW - 10);
 
     c.restore();
   }
@@ -732,7 +745,6 @@
     c.fillRect(leftX, rearY, width, 3.2);
     c.fillRect(rightX, rearY, width, 3.2);
 
-    // Red taillight aura behind vehicle
     const rearGlow = c.createRadialGradient(0, rearY + 6, 1, 0, rearY + 6, 20);
     rearGlow.addColorStop(0, 'rgba(239, 68, 68, 0.72)');
     rearGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
@@ -743,12 +755,10 @@
     c.restore();
   }
 
-  // Premium Top-Down Car
   function drawCarSprite(c, phase, isMoving, isBraking, isNight) {
     const vibX = isMoving ? Math.sin(phase * 14) * 0.25 : 0;
     c.translate(vibX, 0);
 
-    // Headlight Beams (3x brighter and longer in Night Mode)
     const beamLen = isNight ? -92 : -56;
     const beamSpread = isNight ? 28 : 18;
     const beamAlpha = isNight ? 0.82 : 0.48;
@@ -764,7 +774,6 @@
     c.closePath();
     c.fill();
 
-    // Rolling Tires
     [
       [-12.5, -14],
       [9, -14],
@@ -830,11 +839,9 @@
     c.fillRect(-8.5, -20.8, 4.5, 2);
     c.fillRect(4, -20.8, 4.5, 2);
 
-    // Brake Lights (OFF when accelerating, bright RED + glow when braking/halted)
     drawBrakeGlow(c, -9, 4, 18.8, 5, isBraking);
   }
 
-  // Realistic Top-Down Bus
   function drawBusSprite(c, phase, isMoving, isBraking, isNight) {
     const vibX = isMoving ? Math.sin(phase * 12) * 0.2 : 0;
     c.translate(vibX, 0);
@@ -903,11 +910,9 @@
     c.fillRect(-10.5, -31.8, 5, 2);
     c.fillRect(5.5, -31.8, 5, 2);
 
-    // Bus Red Brake Lights
     drawBrakeGlow(c, -11, 5.5, 29.8, 5.5, isBraking);
   }
 
-  // Realistic Top-Down Train
   function drawTrainSprite(c, phase, isNight) {
     const beamLen = isNight ? -115 : -72;
     const beamAlpha = isNight ? 0.85 : 0.48;
@@ -953,7 +958,6 @@
     c.stroke();
   }
 
-  // High-Detail Sports Bike
   function drawBikeSprite(c, phase, isMoving, isBraking, isNight) {
     const lean = isMoving ? Math.sin(phase * 6) * 0.04 : 0;
     c.rotate(lean);
@@ -1028,7 +1032,6 @@
     c.lineWidth = 2.5;
     c.stroke();
 
-    // Bike Brake Light (only lit when braking/stopped)
     if (isBraking) {
       c.save();
       c.shadowColor = '#ff1e1e';
@@ -1167,7 +1170,6 @@
     state = newState;
     if (!map) return;
 
-    // Live Day/Night theme switch
     if (prevTheme !== state.theme) {
       const isNight = state.theme === 'night';
       const isFlight = state.mode === 'flight';
