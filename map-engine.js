@@ -3,13 +3,14 @@
   let state = null;
   let rafId = null;
   let isPlaying = false;
-  let progress = 0; // 0 to 1
+  let progress = 0;
   let lastTimestamp = null;
   let routeLine = null;
   let totalKm = 0;
   let computedStops = [];
   let wheelPhase = 0;
   let smoothedBearing = null;
+  let smoothedScreenAngle = null;
   let onCompleteCallback = null;
 
   const overlayCanvas = document.getElementById('overlay-canvas');
@@ -45,7 +46,7 @@
           id: 'satellite-base',
           type: 'raster',
           source: 'esriSatellite',
-          paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.06 }
+          paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.08 }
         },
         {
           id: 'place-labels',
@@ -62,6 +63,7 @@
     progress = 0;
     lastTimestamp = null;
     smoothedBearing = null;
+    smoothedScreenAngle = null;
     wheelPhase = 0;
 
     buildRouteData();
@@ -104,7 +106,6 @@
     routeLine = turf.lineString(coords);
     totalKm = Math.max(0.2, turf.length(routeLine, { units: 'kilometers' }));
 
-    // Map user stops ("kmFromDest") onto exact route fractions
     computedStops = (state.stops || [])
       .filter((s) => s.name && s.name.trim())
       .map((s, idx) => {
@@ -117,7 +118,7 @@
           kmFromDest,
           fraction,
           coord: pt.geometry.coordinates,
-          side: idx % 2 === 0 ? -1 : 1 // Alternate left/right side
+          side: idx % 2 === 0 ? -1 : 1
         };
       })
       .sort((a, b) => a.fraction - b.fraction);
@@ -136,70 +137,95 @@
       data: turf.lineString([state.routeCoords[0], state.routeCoords[0]])
     });
 
-    // Subtle upcoming route preview line
+    // 1. Full Asphalt Road Shoulder (White Edge Line)
     map.addLayer({
-      id: 'upcoming-route-line',
+      id: 'road-shoulder-layer',
       type: 'line',
       source: 'full-route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
-        'line-color': '#ffffff',
-        'line-width': 3,
-        'line-opacity': 0.25,
-        'line-dasharray': [2, 2]
+        'line-color': '#e2e8f0',
+        'line-width': state.mode === 'flight' ? 2 : 13,
+        'line-opacity': state.mode === 'flight' ? 0.35 : 0.85
       }
     });
 
-    // Outer casing / border
+    // 2. Full Asphalt Road Surface (Dark Highway Tarmac)
     map.addLayer({
-      id: 'route-border-layer',
+      id: 'road-tarmac-layer',
       type: 'line',
-      source: 'active-route',
+      source: 'full-route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
         'line-color': state.borderColor,
-        'line-width': 11,
-        'line-opacity': 0.95
+        'line-width': state.mode === 'flight' ? 0 : 10,
+        'line-opacity': state.mode === 'flight' ? 0 : 0.96
       }
     });
 
-    // Main glowing path
+    // 3. Center Highway Dashed Lane Markings (for Car & Bike)
     map.addLayer({
-      id: 'route-main-layer',
+      id: 'road-center-dashes',
       type: 'line',
-      source: 'active-route',
-      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      source: 'full-route',
+      layout: { 'line-join': 'round', 'line-cap': 'butt' },
       paint: {
-        'line-color': state.mode === 'train' ? '#334155' : state.pathColor,
-        'line-width': state.mode === 'train' ? 8 : 6,
-        'line-opacity': 1
+        'line-color': '#f8fafc',
+        'line-width': 1.6,
+        'line-dasharray': [2.5, 2.5],
+        'line-opacity': state.mode === 'car' || state.mode === 'bike' ? 0.75 : 0
       }
     });
 
-    // Automatic Railway Sleepers (Patriyan) when Train mode is active
+    // 4. Covered Path Progress (Turns Green / Selected Covered Color behind vehicle!)
     map.addLayer({
-      id: 'train-sleepers-layer',
-      type: 'line',
-      source: 'active-route',
-      layout: { 'line-join': 'butt', 'line-cap': 'butt' },
-      paint: {
-        'line-color': '#cbd5e1',
-        'line-width': 10,
-        'line-dasharray': [0.4, 0.9],
-        'line-opacity': state.mode === 'train' ? 0.95 : 0
-      }
-    });
-
-    // Dual steel rails highlight for Train mode
-    map.addLayer({
-      id: 'train-rails-layer',
+      id: 'covered-route-glow',
       type: 'line',
       source: 'active-route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
         'line-color': state.pathColor,
-        'line-width': 3,
+        'line-width': state.mode === 'flight' ? 6 : 12,
+        'line-opacity': 0.35,
+        'line-blur': 3
+      }
+    });
+
+    map.addLayer({
+      id: 'covered-route-main',
+      type: 'line',
+      source: 'active-route',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': state.pathColor,
+        'line-width': state.mode === 'flight' ? 4 : 7.5,
+        'line-opacity': 0.96
+      }
+    });
+
+    // 5. Automatic Railway Sleepers (Patriyan) when Train mode is selected
+    map.addLayer({
+      id: 'train-sleepers-layer',
+      type: 'line',
+      source: 'full-route',
+      layout: { 'line-join': 'butt', 'line-cap': 'butt' },
+      paint: {
+        'line-color': '#cbd5e1',
+        'line-width': 11,
+        'line-dasharray': [0.4, 0.9],
         'line-opacity': state.mode === 'train' ? 0.95 : 0
+      }
+    });
+
+    map.addLayer({
+      id: 'train-rails-layer',
+      type: 'line',
+      source: 'full-route',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': '#94a3b8',
+        'line-width': 3.5,
+        'line-opacity': state.mode === 'train' ? 0.9 : 0
       }
     });
   }
@@ -219,13 +245,10 @@
     resizeOverlay();
   });
 
-  // Compute kinematic speed multiplier (smooth start, slow down near stops, smooth arrival)
   function getSpeedFactor(travelFrac) {
-    // Smooth acceleration at start & deceleration at end
     const edgeEase = Math.sin(Math.min(1, Math.max(0.02, travelFrac)) * Math.PI);
     let factor = 0.35 + 0.65 * Math.pow(edgeEase, 0.45);
 
-    // Slow down smoothly near every custom stop
     for (const stop of computedStops) {
       const dist = Math.abs(travelFrac - stop.fraction);
       if (dist < 0.065) {
@@ -249,7 +272,6 @@
         const outroShare = state.earthZoomOut ? 0.14 : 0;
         const travelShare = 1 - introShare - outroShare;
 
-        // Base travel duration scales naturally with maxSpeed (slower speed = longer cinematic time)
         const baseTravelSec = Math.max(7, Math.min(48, (60 / state.maxSpeed) * 14));
         const totalDuration = baseTravelSec / travelShare;
 
@@ -297,22 +319,19 @@
     let currentSpeedKmh = 0;
 
     if (p < introShare) {
-      // Phase 1: Earth Zoom-In
       const t = easeInOutCubic(p / introShare);
       camZoom = 2.1 + (state.routeZoom - 2.1) * t;
       camPitch = state.tilt * t;
       travelFrac = 0;
       currentSpeedKmh = 0;
     } else if (p <= 1 - outroShare) {
-      // Phase 2: Route Travel
       travelFrac = Math.min(1, Math.max(0, (p - introShare) / travelShare));
       camZoom = state.routeZoom;
       camPitch = state.tilt;
       const factor = getSpeedFactor(travelFrac);
       currentSpeedKmh = Math.round(state.maxSpeed * factor);
-      wheelPhase += (currentSpeedKmh / 60) * 0.35;
+      wheelPhase += (currentSpeedKmh / 45) * 0.45;
     } else {
-      // Phase 3: Optional Earth Zoom-Out
       travelFrac = 1;
       const t = easeInOutCubic((p - (1 - outroShare)) / outroShare);
       camZoom = state.routeZoom - (state.routeZoom - 2.3) * t;
@@ -324,13 +343,23 @@
     const remainingKm = Math.max(0, totalKm - coveredKm);
 
     const currentPt = turf.along(routeLine, coveredKm, { units: 'kilometers' });
+    const stepAheadKm = Math.max(0.02, Math.min(0.18, totalKm * 0.008));
     const lookAheadPt = turf.along(
       routeLine,
-      Math.min(totalKm, coveredKm + Math.max(0.05, totalKm * 0.015)),
+      Math.min(totalKm, coveredKm + stepAheadKm),
+      { units: 'kilometers' }
+    );
+    const lookBehindPt = turf.along(
+      routeLine,
+      Math.max(0, coveredKm - stepAheadKm),
       { units: 'kilometers' }
     );
 
-    const rawBearing = turf.bearing(currentPt, lookAheadPt);
+    const rawBearing = turf.bearing(
+      coveredKm < totalKm - stepAheadKm ? currentPt : lookBehindPt,
+      coveredKm < totalKm - stepAheadKm ? lookAheadPt : currentPt
+    );
+
     if (smoothedBearing === null) {
       smoothedBearing = rawBearing;
     } else {
@@ -338,7 +367,7 @@
       smoothedBearing += diff * 0.14;
     }
 
-    // Update active route GeoJSON
+    // Update Green Covered Route
     if (coveredKm > 0.005) {
       const sliced = turf.lineSliceAlong(routeLine, 0, coveredKm, { units: 'kilometers' });
       const activeSrc = map.getSource('active-route');
@@ -353,20 +382,41 @@
       bearing: state.mode === 'flight' ? smoothedBearing * 0.25 : smoothedBearing * 0.45
     });
 
-    // Update HUD numbers
+    // Compute EXACT screen-space tangent angle AFTER map.jumpTo so vehicle never looks crooked on tilted 3D pitch!
+    const p1 = map.project(
+      coveredKm < totalKm - stepAheadKm ? currentPt.geometry.coordinates : lookBehindPt.geometry.coordinates
+    );
+    const p2 = map.project(
+      coveredKm < totalKm - stepAheadKm ? lookAheadPt.geometry.coordinates : currentPt.geometry.coordinates
+    );
+
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    // Vehicle sprite nose points UP (-Y in canvas), so angle = atan2(dy, dx) + PI/2
+    const rawScreenAngle = Math.hypot(dx, dy) > 0.001 ? Math.atan2(dy, dx) + Math.PI / 2 : 0;
+
+    if (smoothedScreenAngle === null) {
+      smoothedScreenAngle = rawScreenAngle;
+    } else {
+      let aDiff = rawScreenAngle - smoothedScreenAngle;
+      while (aDiff > Math.PI) aDiff -= Math.PI * 2;
+      while (aDiff < -Math.PI) aDiff += Math.PI * 2;
+      smoothedScreenAngle += aDiff * 0.25;
+    }
+
     hudSpeed.textContent = `${currentSpeedKmh} km/h`;
     hudCovered.textContent = `${coveredKm.toFixed(1)} km`;
     hudRemaining.textContent = `${remainingKm.toFixed(1)} km`;
 
-    drawOverlay(currentPt.geometry.coordinates, smoothedBearing, travelFrac);
+    drawOverlay(currentPt.geometry.coordinates, smoothedScreenAngle, travelFrac, currentSpeedKmh > 0);
   }
 
-  function drawOverlay(vehicleLngLat, bearingDeg, travelFrac) {
+  function drawOverlay(vehicleLngLat, screenAngleRad, travelFrac, isMoving) {
     const w = overlayCanvas.clientWidth;
     const h = overlayCanvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Draw Intermediate Stops (Roadside Flag + Alternate Bold Hindi Labels + Green Checkmark)
+    // 1. Draw Intermediate Stops
     computedStops.forEach((stop) => {
       const screenPt = map.project(stop.coord);
       if (screenPt.x < -80 || screenPt.x > w + 80 || screenPt.y < -80 || screenPt.y > h + 80) return;
@@ -382,14 +432,12 @@
     drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true);
     drawEndpointBadge(ctx, endPt.x, endPt.y, state.end.displayLabel, '#ef4444', false);
 
-    // 3. Draw Realistic Top-Down Vehicle (No white circle around vehicle!)
+    // 3. Draw Realistic Top-Down Vehicle Aligned 100% Straight with Screen Road Tangent
     const vPt = map.project(vehicleLngLat);
-    const mapBearing = map.getBearing();
-    const relAngleRad = ((bearingDeg - mapBearing) * Math.PI) / 180;
 
     ctx.save();
     ctx.translate(vPt.x, vPt.y);
-    ctx.rotate(relAngleRad);
+    ctx.rotate(screenAngleRad);
 
     if (state.mode === 'train') {
       drawTrainSprite(ctx, wheelPhase);
@@ -398,7 +446,7 @@
     } else if (state.mode === 'flight') {
       drawPlaneSprite(ctx);
     } else {
-      drawCarSprite(ctx, wheelPhase);
+      drawCarSprite(ctx, wheelPhase, isMoving);
     }
 
     ctx.restore();
@@ -408,7 +456,6 @@
     if (!label) return;
     c.save();
 
-    // Pin dot
     c.beginPath();
     c.arc(x, y, 7, 0, Math.PI * 2);
     c.fillStyle = pinColor;
@@ -417,7 +464,6 @@
     c.strokeStyle = '#ffffff';
     c.stroke();
 
-    // Bold Hindi pill
     c.font = '800 15px "Noto Sans Devanagari", "Inter", sans-serif';
     const textW = c.measureText(label).width;
     const padX = 12;
@@ -444,7 +490,6 @@
   function drawStopMarker(c, x, y, name, side, passed) {
     c.save();
 
-    // Roadside Flag Pole & Pennant
     const flagX = x + side * 12;
     const flagY = y - 16;
 
@@ -463,7 +508,6 @@
     c.closePath();
     c.fill();
 
-    // Smaller Hindi Label Badge on Alternate Side
     c.font = '700 12.5px "Noto Sans Devanagari", "Inter", sans-serif';
     const checkPrefix = passed ? '✓ ' : '';
     const displayText = `${checkPrefix}${name}`;
@@ -473,7 +517,7 @@
     const boxX = side === 1 ? flagX + 8 : flagX - boxW - 8;
     const boxY = y - boxH / 2;
 
-    c.fillStyle = passed ? 'rgba(6, 78, 59, 0.9)' : 'rgba(15, 23, 42, 0.82)';
+    c.fillStyle = passed ? 'rgba(6, 78, 59, 0.92)' : 'rgba(15, 23, 42, 0.85)';
     roundRect(c, boxX, boxY, boxW, boxH, 7);
     c.fill();
 
@@ -489,108 +533,162 @@
     c.restore();
   }
 
-  // Realistic Top-Down Car with Rotating Wheels & Headlight Glow
-  function drawCarSprite(c, phase) {
-    // Headlight beams
-    const grad = c.createLinearGradient(0, -18, 0, -48);
-    grad.addColorStop(0, 'rgba(254, 249, 195, 0.45)');
-    grad.addColorStop(1, 'rgba(254, 249, 195, 0)');
-    c.fillStyle = grad;
+  // Premium Top-Down Car with Rolling Wheel Treads, Side Mirrors, Hood Creases & Headlights
+  function drawCarSprite(c, phase, isMoving) {
+    // subtle engine vibration when moving
+    const vibX = isMoving ? Math.sin(phase * 14) * 0.25 : 0;
+    c.translate(vibX, 0);
+
+    // 1. Headlight Beams
+    const beamGrad = c.createLinearGradient(0, -21, 0, -56);
+    beamGrad.addColorStop(0, 'rgba(254, 249, 195, 0.5)');
+    beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
+    c.fillStyle = beamGrad;
     c.beginPath();
-    c.moveTo(-7, -18);
-    c.lineTo(-16, -48);
-    c.lineTo(16, -48);
-    c.lineTo(7, -18);
+    c.moveTo(-8, -21);
+    c.lineTo(-18, -56);
+    c.lineTo(18, -56);
+    c.lineTo(8, -21);
     c.closePath();
     c.fill();
 
-    // 4 Rotating Tires
-    const treadOffset = Math.sin(phase * 5) * 1.5;
-    c.fillStyle = '#0f172a';
-    [
-      [-12, -11],
-      [9, -11],
-      [-12, 8],
-      [9, 8]
-    ].forEach(([wx, wy]) => {
-      roundRect(c, wx, wy + treadOffset * 0.3, 3.5, 7, 1.5);
+    // 2. Four Realistic Tires with Rolling Tread Lines
+    const wheelCoords = [
+      [-12.5, -14],
+      [9, -14],
+      [-12.5, 7],
+      [9, 7]
+    ];
+    wheelCoords.forEach(([wx, wy]) => {
+      c.fillStyle = '#090d16';
+      roundRect(c, wx, wy, 3.8, 8.5, 1.6);
       c.fill();
+
+      // Animated tire tread bar moving downward to simulate forward wheel spin
+      const treadY = ((phase * 12) % 6);
+      c.fillStyle = '#64748b';
+      c.fillRect(wx + 0.5, wy + 1 + treadY, 2.8, 1.4);
     });
 
-    // Drop Shadow
-    c.fillStyle = 'rgba(0,0,0,0.45)';
-    roundRect(c, -9, -17, 20, 36, 6);
+    // 3. Soft Ground Shadow
+    c.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    roundRect(c, -9.5, -20, 21, 42, 6.5);
     c.fill();
 
-    // Car Body (White/Silver Metallic SUV)
-    c.fillStyle = '#f8fafc';
-    roundRect(c, -10, -18, 20, 36, 6);
+    // 4. Side Mirrors
+    c.fillStyle = '#e2e8f0';
+    roundRect(c, -13, -9, 3.5, 2.5, 1);
     c.fill();
+    roundRect(c, 9.5, -9, 3.5, 2.5, 1);
+    c.fill();
+
+    // 5. Sleek Metallic Car Body
+    const bodyGrad = c.createLinearGradient(-10, -21, 10, 21);
+    bodyGrad.addColorStop(0, '#ffffff');
+    bodyGrad.addColorStop(0.5, '#f1f5f9');
+    bodyGrad.addColorStop(1, '#cbd5e1');
+    c.fillStyle = bodyGrad;
+    roundRect(c, -10.5, -21, 21, 42, 6.5);
+    c.fill();
+
     c.lineWidth = 1.2;
-    c.strokeStyle = '#94a3b8';
+    c.strokeStyle = '#475569';
     c.stroke();
 
-    // Windshield & Rear Glass
+    // Hood aerodynamic lines
+    c.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(-5.5, -19);
+    c.lineTo(-6.5, -11);
+    c.moveTo(5.5, -19);
+    c.lineTo(6.5, -11);
+    c.stroke();
+
+    // 6. Panoramic Front Windshield
     c.fillStyle = '#0f172a';
-    roundRect(c, -7.5, -10, 15, 7, 2.5);
-    c.fill();
-    roundRect(c, -7, 8, 14, 5, 2);
+    c.beginPath();
+    c.moveTo(-8, -11);
+    c.lineTo(8, -11);
+    c.lineTo(7, -4);
+    c.lineTo(-7, -4);
+    c.closePath();
     c.fill();
 
-    // Roof
+    // Windshield glass reflection
+    c.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    c.moveTo(-5, -9.5);
+    c.lineTo(-1, -5.5);
+    c.stroke();
+
+    // 7. Cabin Roof & Sunroof
     c.fillStyle = '#e2e8f0';
-    roundRect(c, -7, -2, 14, 9, 2);
+    roundRect(c, -7.2, -3, 14.4, 12, 2.5);
+    c.fill();
+    c.fillStyle = '#1e293b';
+    roundRect(c, -5, -1.5, 10, 5.5, 1.5);
     c.fill();
 
-    // Taillights
+    // 8. Rear Windshield
+    c.fillStyle = '#0f172a';
+    c.beginPath();
+    c.moveTo(-7, 10);
+    c.lineTo(7, 10);
+    c.lineTo(8, 15.5);
+    c.lineTo(-8, 15.5);
+    c.closePath();
+    c.fill();
+
+    // 9. LED Headlights & Red Taillights
+    c.fillStyle = '#fef08a';
+    c.fillRect(-8.5, -20.8, 4.5, 2);
+    c.fillRect(4, -20.8, 4.5, 2);
+
     c.fillStyle = '#ef4444';
-    c.fillRect(-8, 16.5, 4, 2);
-    c.fillRect(4, 16.5, 4, 2);
+    c.fillRect(-8.5, 19, 4.5, 2.2);
+    c.fillRect(4, 19, 4.5, 2.2);
   }
 
   // Realistic Top-Down Vande Bharat / Express Train
   function drawTrainSprite(c, phase) {
-    // Headlight beam
-    const grad = c.createLinearGradient(0, -34, 0, -68);
+    const grad = c.createLinearGradient(0, -36, 0, -72);
     grad.addColorStop(0, 'rgba(224, 242, 254, 0.5)');
     grad.addColorStop(1, 'rgba(224, 242, 254, 0)');
     c.fillStyle = grad;
     c.beginPath();
-    c.moveTo(-6, -34);
-    c.lineTo(-15, -68);
-    c.lineTo(15, -68);
-    c.lineTo(6, -34);
+    c.moveTo(-6, -36);
+    c.lineTo(-15, -72);
+    c.lineTo(15, -72);
+    c.lineTo(6, -36);
     c.closePath();
     c.fill();
 
-    // Train Engine + Coach Body
     c.fillStyle = '#f8fafc';
-    roundRect(c, -9, -34, 18, 68, 7);
+    roundRect(c, -9.5, -36, 19, 72, 7.5);
     c.fill();
-    c.lineWidth = 1.4;
+    c.lineWidth = 1.5;
     c.strokeStyle = '#0284c7';
     c.stroke();
 
-    // Blue Aerodynamic Stripe
     c.fillStyle = '#0284c7';
-    c.fillRect(-8.5, -24, 3, 54);
-    c.fillRect(5.5, -24, 3, 54);
+    c.fillRect(-9, -25, 3, 56);
+    c.fillRect(6, -25, 3, 56);
 
-    // Cockpit Windshield
     c.fillStyle = '#0f172a';
-    roundRect(c, -6.5, -29, 13, 6, 3);
+    roundRect(c, -6.5, -31, 13, 6.5, 3);
     c.fill();
 
-    // Roof AC Vents & Pantograph Pulse
     const pulse = Math.sin(phase * 4) * 1;
     c.fillStyle = '#94a3b8';
-    roundRect(c, -5, -14, 10, 12, 2);
+    roundRect(c, -5, -15, 10, 12, 2);
     c.fill();
-    roundRect(c, -5, 8, 10, 14, 2);
+    roundRect(c, -5, 9, 10, 15, 2);
     c.fill();
 
     c.strokeStyle = '#38bdf8';
-    c.lineWidth = 1.5;
+    c.lineWidth = 1.6;
     c.beginPath();
     c.moveTo(-6, 2 + pulse);
     c.lineTo(6, 2 + pulse);
@@ -599,30 +697,35 @@
 
   // Realistic Top-Down Sports Bike with Spinning Wheels
   function drawBikeSprite(c, phase) {
-    const spin = Math.sin(phase * 7) * 1.5;
+    const treadY = (phase * 14) % 6;
+
     // Front & Rear Tires
-    c.fillStyle = '#0f172a';
-    roundRect(c, -2.5, -16 + spin * 0.2, 5, 9, 2);
+    c.fillStyle = '#090d16';
+    roundRect(c, -2.8, -17, 5.6, 9.5, 2);
     c.fill();
-    roundRect(c, -2.5, 7 + spin * 0.2, 5, 9, 2);
+    roundRect(c, -2.8, 7.5, 5.6, 9.5, 2);
     c.fill();
+
+    c.fillStyle = '#64748b';
+    c.fillRect(-2, -16 + treadY, 4, 1.5);
+    c.fillRect(-2, 8.5 + treadY, 4, 1.5);
 
     // Handlebar
     c.strokeStyle = '#cbd5e1';
-    c.lineWidth = 2.5;
+    c.lineWidth = 2.6;
     c.beginPath();
-    c.moveTo(-9, -7);
-    c.lineTo(9, -7);
+    c.moveTo(-9.5, -7);
+    c.lineTo(9.5, -7);
     c.stroke();
 
     // Bike Tank & Frame
     c.fillStyle = '#f97316';
-    roundRect(c, -4.5, -9, 9, 18, 4);
+    roundRect(c, -4.8, -9, 9.6, 18, 4);
     c.fill();
 
     // Rider Helmet
     c.beginPath();
-    c.arc(0, 0, 5, 0, Math.PI * 2);
+    c.arc(0, 0, 5.2, 0, Math.PI * 2);
     c.fillStyle = '#f8fafc';
     c.fill();
     c.strokeStyle = '#0f172a';
@@ -630,10 +733,8 @@
     c.stroke();
   }
 
-  // Commercial Jet Plane
   function drawPlaneSprite(c) {
-    // Shadow
-    c.fillStyle = 'rgba(0,0,0,0.3)';
+    c.fillStyle = 'rgba(0,0,0,0.32)';
     c.beginPath();
     c.moveTo(4, -22);
     c.lineTo(28, 6);
@@ -642,7 +743,6 @@
     c.closePath();
     c.fill();
 
-    // Wings
     c.fillStyle = '#e2e8f0';
     c.beginPath();
     c.moveTo(0, -10);
@@ -654,7 +754,6 @@
     c.closePath();
     c.fill();
 
-    // Tail Stabilizer
     c.beginPath();
     c.moveTo(0, 14);
     c.lineTo(10, 22);
@@ -663,12 +762,10 @@
     c.closePath();
     c.fill();
 
-    // Fuselage
     c.fillStyle = '#ffffff';
     roundRect(c, -3.5, -24, 7, 46, 3.5);
     c.fill();
 
-    // Cockpit
     c.fillStyle = '#0284c7';
     roundRect(c, -2, -20, 4, 4, 1.5);
     c.fill();
@@ -704,6 +801,7 @@
     progress = 0;
     lastTimestamp = null;
     smoothedBearing = null;
+    smoothedScreenAngle = null;
     onCompleteCallback = onDone || null;
     isPlaying = true;
     startLoop();
@@ -717,18 +815,14 @@
   function updateConfig(newState) {
     state = newState;
     if (!map) return;
-    if (map.getLayer('route-border-layer')) {
-      map.setPaintProperty('route-border-layer', 'line-color', state.borderColor);
+    if (map.getLayer('road-tarmac-layer')) {
+      map.setPaintProperty('road-tarmac-layer', 'line-color', state.borderColor);
     }
-    if (map.getLayer('route-main-layer')) {
-      map.setPaintProperty(
-        'route-main-layer',
-        'line-color',
-        state.mode === 'train' ? '#334155' : state.pathColor
-      );
+    if (map.getLayer('covered-route-main')) {
+      map.setPaintProperty('covered-route-main', 'line-color', state.pathColor);
     }
-    if (map.getLayer('train-rails-layer')) {
-      map.setPaintProperty('train-rails-layer', 'line-color', state.pathColor);
+    if (map.getLayer('covered-route-glow')) {
+      map.setPaintProperty('covered-route-glow', 'line-color', state.pathColor);
     }
     renderFrame(progress);
   }
