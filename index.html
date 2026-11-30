@@ -255,17 +255,31 @@
     </div>
   </section>
 
-  <!-- Interactive Map Pin Picker Modal -->
+  <!-- Interactive Map Pin Picker Modal (Google Hybrid + Street View + Live Search & Reverse Geocoding) -->
   <div id="map-picker-modal" class="modal-backdrop hidden">
     <div class="modal-card picker-modal-card">
       <div class="picker-header">
         <div>
           <h3 id="picker-modal-title">📍 Pick Exact Location on Map</h3>
-          <p class="sub-hint">सैटलाइट मैप पर क्लिक करें या पिन को ड्रैग करके सटीक स्थान चुनें</p>
+          <p class="sub-hint" id="picker-place-name">मैप पर क्लिक करें या पिन को ड्रैग करें — गाँव और सड़कों के नाम ज़ूम करने पर दिखेंगे</p>
         </div>
-        <span id="picker-coords-readout" class="picker-coords-pill">25.74640, 82.68370</span>
+        <div class="picker-top-controls">
+          <div class="segmented-group compact-seg" id="picker-layer-selector">
+            <button type="button" data-layer="hybrid" class="seg-btn active">🛰️ Hybrid</button>
+            <button type="button" data-layer="street" class="seg-btn">🗺️ Street</button>
+          </div>
+          <span id="picker-coords-readout" class="picker-coords-pill">25.74640, 82.68370</span>
+        </div>
       </div>
+
+      <!-- Search inside Picker -->
+      <div class="picker-search-bar">
+        <input type="text" id="picker-search-input" placeholder="गाँव, बाज़ार या चौराहा खोजें (जैसे: डमरुआ, मीठेपार, सिकरारा)..." autocomplete="off" />
+        <button type="button" id="btn-picker-search" class="btn-secondary">🔍 Find</button>
+      </div>
+
       <div id="picker-map-canvas" class="picker-map-box"></div>
+
       <div class="modal-actions">
         <button type="button" id="btn-cancel-picker" class="btn-ghost-sm">Cancel</button>
         <button type="button" id="btn-confirm-picker" class="btn-primary-sm">✓ Confirm Pin</button>
