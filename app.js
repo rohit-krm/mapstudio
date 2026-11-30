@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = 'mapstudio_pro_state_v3';
+  const STORAGE_KEY = 'mapstudio_pro_state_v4';
   const searchCache = new Map();
 
   const defaultState = {
@@ -18,8 +18,14 @@
     stops: [],
     mode: 'car',
     ratio: '9:16',
+    theme: 'day',           // 'day' | 'night'
+    stopBehavior: 'slow',   // 'slow' | 'halt'
+    haltSeconds: 1.5,       // 0.5 to 5 sec
+    titleEnabled: false,
+    titleText: '',
+    titlePos: { xPct: 50, yPct: 16 },
     maxSpeed: 60,
-    routeZoom: 13.5,
+    routeZoom: 14,
     tilt: 48,
     earthZoomIn: true,
     earthZoomOut: false,
@@ -50,7 +56,13 @@
     btnAiStops: document.getElementById('btn-ai-stops'),
     btnPasteStops: document.getElementById('btn-paste-stops'),
     btnAddStop: document.getElementById('btn-add-stop'),
+    haltSecondsWrap: document.getElementById('halt-seconds-wrap'),
+    haltSeconds: document.getElementById('halt-seconds'),
     stopsContainer: document.getElementById('stops-container'),
+    toggleVideoTitle: document.getElementById('toggle-video-title'),
+    videoTitleText: document.getElementById('video-title-text'),
+    draggableTitleBadge: document.getElementById('draggable-title-badge'),
+    draggableTitleContent: document.getElementById('draggable-title-content'),
     pasteModal: document.getElementById('paste-modal'),
     pasteTextarea: document.getElementById('paste-textarea'),
     btnCancelPaste: document.getElementById('btn-cancel-paste'),
@@ -73,6 +85,7 @@
     btnPlayPause: document.getElementById('btn-play-pause'),
     btnReplay: document.getElementById('btn-replay'),
     scrubber: document.getElementById('timeline-scrubber'),
+    btnLiveTheme: document.getElementById('btn-live-theme'),
     liveSpeed: document.getElementById('live-speed'),
     liveSpeedVal: document.getElementById('live-speed-val'),
     liveZoom: document.getElementById('live-zoom'),
@@ -123,6 +136,8 @@
           ? '🚆 Train मोड: AI मुख्य रेलवे स्टेशनों के 1-शब्द हिंदी नाम और दूरी निकालेगा'
           : '🛣️ Road मोड: AI हाईवे के मुख्य कस्बों/चौराहों के 1-शब्द हिंदी नाम और दूरी निकालेगा';
     }
+
+    els.haltSecondsWrap.classList.toggle('hidden', appState.stopBehavior !== 'halt');
   }
 
   function hydrateUI() {
@@ -138,10 +153,16 @@
       ? `${appState.end.lat.toFixed(4)}, ${appState.end.lng.toFixed(4)}`
       : 'Location not set';
 
+    els.haltSeconds.value = appState.haltSeconds || 1.5;
+
+    els.toggleVideoTitle.checked = !!appState.titleEnabled;
+    els.videoTitleText.value = appState.titleText || '';
+    els.videoTitleText.classList.toggle('hidden', !appState.titleEnabled);
+
     els.setupSpeed.value = appState.maxSpeed;
     els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
     els.setupZoom.value = appState.routeZoom;
-    els.setupZoomVal.textContent = `${appState.routeZoom}x`;
+    els.setupZoomVal.textContent = `${appState.routeZoom.toFixed(1)}x`;
     els.setupTilt.value = appState.tilt;
     els.setupTiltVal.textContent = `${appState.tilt}°`;
 
@@ -156,6 +177,14 @@
 
     document.querySelectorAll('#ratio-selector .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.ratio === appState.ratio);
+    });
+
+    document.querySelectorAll('#theme-selector .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.theme === appState.theme);
+    });
+
+    document.querySelectorAll('#stop-behavior-selector .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.behavior === appState.stopBehavior);
     });
 
     updateModeDependentUI();
@@ -249,7 +278,6 @@
     listEl.classList.remove('hidden');
   }
 
-  // Ultra-fast 90ms Autocomplete with AbortController & Cache
   function attachAutocomplete(inputEl, listEl, type) {
     let debounceTimer;
     let activeController = null;
@@ -445,7 +473,7 @@
       const distKm = turf.length(line, { units: 'kilometers' });
       appState.routeCoords = coords;
       appState.totalDistanceKm = distKm;
-      els.distanceResult.textContent = `कुल हवाई दूरी: ${distKm.toFixed(1)} km`;
+      els.distanceResult.textContent = `कुल हवाई दूरी: ${Math.round(distKm)} km`;
       return true;
     }
 
@@ -461,7 +489,7 @@
         const route = data.routes[0];
         appState.routeCoords = route.geometry.coordinates;
         appState.totalDistanceKm = route.distance / 1000;
-        els.distanceResult.textContent = `कुल दूरी: ${appState.totalDistanceKm.toFixed(1)} km`;
+        els.distanceResult.textContent = `कुल दूरी: ${Math.round(appState.totalDistanceKm)} km`;
         return true;
       }
     } catch (err) {
@@ -472,11 +500,11 @@
     const distKm = turf.length(fallbackLine, { units: 'kilometers' });
     appState.routeCoords = [startPt, endPt];
     appState.totalDistanceKm = distKm;
-    els.distanceResult.textContent = `कुल दूरी: ${distKm.toFixed(1)} km`;
+    els.distanceResult.textContent = `कुल दूरी: ${Math.round(distKm)} km`;
     return true;
   }
 
-  // Gemini AI Auto Stops Generator (with Google Search Grounding & Exact Count)
+  // Gemini AI Auto Stops Generator
   els.btnAiStops.addEventListener('click', async () => {
     if (appState.mode === 'flight') return;
 
@@ -528,6 +556,46 @@
     }
   });
 
+  // Draggable Title Logic inside Video Frame
+  function setupDraggableTitle() {
+    const badge = els.draggableTitleBadge;
+    const frame = els.videoFrame;
+    let dragging = false;
+
+    function applySavedPos() {
+      badge.style.left = `${appState.titlePos.xPct}%`;
+      badge.style.top = `${appState.titlePos.yPct}%`;
+      badge.style.transform = 'translate(-50%, -50%)';
+    }
+
+    applySavedPos();
+
+    function onPointerDown(e) {
+      dragging = true;
+      badge.setPointerCapture(e.pointerId);
+    }
+
+    function onPointerMove(e) {
+      if (!dragging) return;
+      const rect = frame.getBoundingClientRect();
+      const xPct = Math.max(15, Math.min(85, ((e.clientX - rect.left) / rect.width) * 100));
+      const yPct = Math.max(12, Math.min(90, ((e.clientY - rect.top) / rect.height) * 100));
+      appState.titlePos = { xPct, yPct };
+      applySavedPos();
+    }
+
+    function onPointerUp(e) {
+      if (!dragging) return;
+      dragging = false;
+      badge.releasePointerCapture(e.pointerId);
+      saveState();
+    }
+
+    badge.addEventListener('pointerdown', onPointerDown);
+    badge.addEventListener('pointermove', onPointerMove);
+    badge.addEventListener('pointerup', onPointerUp);
+  }
+
   attachAutocomplete(els.startQuery, els.startSuggestions, 'start');
   attachAutocomplete(els.endQuery, els.endSuggestions, 'end');
 
@@ -568,6 +636,41 @@
     });
   });
 
+  document.querySelectorAll('#theme-selector .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#theme-selector .seg-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      appState.theme = btn.dataset.theme;
+      saveState();
+    });
+  });
+
+  document.querySelectorAll('#stop-behavior-selector .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#stop-behavior-selector .seg-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      appState.stopBehavior = btn.dataset.behavior;
+      updateModeDependentUI();
+      saveState();
+    });
+  });
+
+  els.haltSeconds.addEventListener('input', () => {
+    appState.haltSeconds = Math.max(0.5, Math.min(5, parseFloat(els.haltSeconds.value) || 1.5));
+    saveState();
+  });
+
+  els.toggleVideoTitle.addEventListener('change', () => {
+    appState.titleEnabled = els.toggleVideoTitle.checked;
+    els.videoTitleText.classList.toggle('hidden', !appState.titleEnabled);
+    saveState();
+  });
+
+  els.videoTitleText.addEventListener('input', () => {
+    appState.titleText = els.videoTitleText.value;
+    saveState();
+  });
+
   els.setupSpeed.addEventListener('input', () => {
     appState.maxSpeed = Number(els.setupSpeed.value);
     els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
@@ -576,7 +679,7 @@
 
   els.setupZoom.addEventListener('input', () => {
     appState.routeZoom = Number(els.setupZoom.value);
-    els.setupZoomVal.textContent = `${appState.routeZoom}x`;
+    els.setupZoomVal.textContent = `${appState.routeZoom.toFixed(1)}x`;
     saveState();
   });
 
@@ -614,6 +717,7 @@
     showToast('Settings reset to default');
   });
 
+  // Launch Studio (Step 2)
   els.btnLaunchStudio.addEventListener('click', async () => {
     els.btnLaunchStudio.disabled = true;
     els.btnLaunchStudio.textContent = 'Preparing Route...';
@@ -637,10 +741,19 @@
     else if (appState.ratio === '16:9') els.videoFrame.classList.add('ratio-16-9');
     else els.videoFrame.classList.add('ratio-1-1');
 
+    // Configure Optional Draggable Title
+    if (appState.titleEnabled && appState.titleText.trim()) {
+      els.draggableTitleContent.textContent = appState.titleText.trim();
+      els.draggableTitleBadge.classList.remove('hidden');
+    } else {
+      els.draggableTitleBadge.classList.add('hidden');
+    }
+
+    els.btnLiveTheme.textContent = appState.theme === 'night' ? '☀️ Day' : '🌙 Night';
     els.liveSpeed.value = appState.maxSpeed;
     els.liveSpeedVal.textContent = appState.maxSpeed;
     els.liveZoom.value = appState.routeZoom;
-    els.liveZoomVal.textContent = appState.routeZoom;
+    els.liveZoomVal.textContent = appState.routeZoom.toFixed(1);
     els.liveTilt.value = appState.tilt;
     els.liveTiltVal.textContent = `${appState.tilt}°`;
     els.livePathColor.value = appState.pathColor;
@@ -677,6 +790,13 @@
     window.MapEngine.seek(Number(els.scrubber.value) / 1000);
   });
 
+  els.btnLiveTheme.addEventListener('click', () => {
+    appState.theme = appState.theme === 'day' ? 'night' : 'day';
+    els.btnLiveTheme.textContent = appState.theme === 'night' ? '☀️ Day' : '🌙 Night';
+    saveState();
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
   els.liveSpeed.addEventListener('input', () => {
     appState.maxSpeed = Number(els.liveSpeed.value);
     els.liveSpeedVal.textContent = appState.maxSpeed;
@@ -685,7 +805,7 @@
 
   els.liveZoom.addEventListener('input', () => {
     appState.routeZoom = Number(els.liveZoom.value);
-    els.liveZoomVal.textContent = appState.routeZoom;
+    els.liveZoomVal.textContent = appState.routeZoom.toFixed(1);
     if (window.MapEngine) window.MapEngine.updateConfig(appState);
   });
 
@@ -711,5 +831,6 @@
     }
   });
 
+  setupDraggableTitle();
   hydrateUI();
 })();
