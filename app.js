@@ -39,6 +39,7 @@
   let pickerMarker = null;
   let pickerTargetType = 'start';
   let pickerSelectedCoords = { lat: 25.7464, lng: 82.6837 };
+  let pickerDetectedName = '';
 
   const els = {
     setupScreen: document.getElementById('setup-screen'),
@@ -55,7 +56,10 @@
     btnPickEnd: document.getElementById('btn-pick-end'),
     mapPickerModal: document.getElementById('map-picker-modal'),
     pickerModalTitle: document.getElementById('picker-modal-title'),
+    pickerPlaceName: document.getElementById('picker-place-name'),
     pickerCoordsReadout: document.getElementById('picker-coords-readout'),
+    pickerSearchInput: document.getElementById('picker-search-input'),
+    btnPickerSearch: document.getElementById('btn-picker-search'),
     btnCancelPicker: document.getElementById('btn-cancel-picker'),
     btnConfirmPicker: document.getElementById('btn-confirm-picker'),
     btnCalcDistance: document.getElementById('btn-calc-distance'),
@@ -193,9 +197,62 @@
     renderStopsList();
   }
 
-  // Interactive Map Pin Picker Modal
+  // Reverse geocode coordinates so user sees exact village/locality name inside Map Picker
+  async function updatePickerLocationDetails(lat, lng) {
+    pickerSelectedCoords = { lat, lng };
+    els.pickerCoordsReadout.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    els.pickerPlaceName.textContent = 'स्थान का नाम खोजा जा रहा है...';
+
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1`;
+      const res = await fetch(url);
+      const data = await res.json();
+      const addr = data.address || {};
+      const localName =
+        addr.village ||
+        addr.hamlet ||
+        addr.suburb ||
+        addr.town ||
+        addr.city ||
+        addr.county ||
+        '';
+      const district = addr.state_district || addr.county || '';
+      const shortDisplay = [localName, district !== localName ? district : '']
+        .filter(Boolean)
+        .join(', ');
+
+      pickerDetectedName = localName;
+      els.pickerPlaceName.textContent = shortDisplay
+        ? `📍 चुना गया स्थान: ${shortDisplay}`
+        : data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    } catch {
+      pickerDetectedName = '';
+      els.pickerPlaceName.textContent = `📍 Pin: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    }
+  }
+
+  function switchPickerLayer(layerType) {
+    if (!pickerMap) return;
+    if (pickerMap.getLayer('google-hybrid')) {
+      pickerMap.setLayoutProperty(
+        'google-hybrid',
+        'visibility',
+        layerType === 'hybrid' ? 'visible' : 'none'
+      );
+    }
+    if (pickerMap.getLayer('google-street')) {
+      pickerMap.setLayoutProperty(
+        'google-street',
+        'visibility',
+        layerType === 'street' ? 'visible' : 'none'
+      );
+    }
+  }
+
+  // Interactive Map Pin Picker with Google Hybrid Detailed Village & Road Labels
   function openMapPicker(type) {
     pickerTargetType = type;
+    pickerDetectedName = '';
     els.pickerModalTitle.textContent =
       type === 'start' ? '📍 Pick Starting Pin on Map' : '📍 Pick Destination Pin on Map';
 
@@ -204,10 +261,9 @@
 
     const initLat = existing.lat || other.lat || 25.7464;
     const initLng = existing.lng || other.lng || 82.6837;
-    pickerSelectedCoords = { lat: initLat, lng: initLng };
-    els.pickerCoordsReadout.textContent = `${initLat.toFixed(5)}, ${initLng.toFixed(5)}`;
 
     els.mapPickerModal.classList.remove('hidden');
+    updatePickerLocationDetails(initLat, initLng);
 
     if (!pickerMap) {
       pickerMap = new maplibregl.Map({
@@ -215,28 +271,41 @@
         style: {
           version: 8,
           sources: {
-            sat: {
+            googleHybrid: {
               type: 'raster',
               tiles: [
-                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+                'https://mt0.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}',
+                'https://mt1.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}',
+                'https://mt2.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}'
               ],
               tileSize: 256
             },
-            labels: {
+            googleStreet: {
               type: 'raster',
               tiles: [
-                'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'
+                'https://mt0.google.com/vt/lyrs=m&hl=hi&x={x}&y={y}&z={z}',
+                'https://mt1.google.com/vt/lyrs=m&hl=hi&x={x}&y={y}&z={z}'
               ],
               tileSize: 256
             }
           },
           layers: [
-            { id: 'sat', type: 'raster', source: 'sat' },
-            { id: 'labels', type: 'raster', source: 'labels' }
+            {
+              id: 'google-hybrid',
+              type: 'raster',
+              source: 'googleHybrid',
+              layout: { visibility: 'visible' }
+            },
+            {
+              id: 'google-street',
+              type: 'raster',
+              source: 'googleStreet',
+              layout: { visibility: 'none' }
+            }
           ]
         },
         center: [initLng, initLat],
-        zoom: 13
+        zoom: 14
       });
 
       pickerMap.addControl(new maplibregl.NavigationControl(), 'top-right');
@@ -247,23 +316,63 @@
 
       pickerMarker.on('dragend', () => {
         const pos = pickerMarker.getLngLat();
-        pickerSelectedCoords = { lat: pos.lat, lng: pos.lng };
-        els.pickerCoordsReadout.textContent = `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`;
+        updatePickerLocationDetails(pos.lat, pos.lng);
       });
 
       pickerMap.on('click', (e) => {
-        pickerSelectedCoords = { lat: e.lngLat.lat, lng: e.lngLat.lng };
         pickerMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
-        els.pickerCoordsReadout.textContent = `${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)}`;
+        updatePickerLocationDetails(e.lngLat.lat, e.lngLat.lng);
       });
     } else {
       setTimeout(() => {
         pickerMap.resize();
-        pickerMap.jumpTo({ center: [initLng, initLat], zoom: 13 });
+        pickerMap.jumpTo({ center: [initLng, initLat], zoom: 14 });
         pickerMarker.setLngLat([initLng, initLat]);
       }, 30);
     }
   }
+
+  async function searchInsidePicker() {
+    const q = els.pickerSearchInput.value.trim();
+    if (!q || !pickerMap) return;
+
+    els.btnPickerSearch.disabled = true;
+    try {
+      const res = await fetch('/api/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: q })
+      });
+      const data = await res.json();
+      if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
+        pickerMap.flyTo({ center: [data.lng, data.lat], zoom: 15 });
+        pickerMarker.setLngLat([data.lng, data.lat]);
+        updatePickerLocationDetails(data.lat, data.lng);
+      } else {
+        showToast('यह स्थान नहीं मिला, कृपया नज़दीकी कस्बे का नाम लिखें');
+      }
+    } catch {
+      showToast('Search failed');
+    } finally {
+      els.btnPickerSearch.disabled = false;
+    }
+  }
+
+  document.querySelectorAll('#picker-layer-selector .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#picker-layer-selector .seg-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      switchPickerLayer(btn.dataset.layer);
+    });
+  });
+
+  els.btnPickerSearch.addEventListener('click', searchInsidePicker);
+  els.pickerSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      searchInsidePicker();
+    }
+  });
 
   els.btnPickStart.addEventListener('click', () => openMapPicker('start'));
   els.btnPickEnd.addEventListener('click', () => openMapPicker('end'));
@@ -280,9 +389,17 @@
     appState[pickerTargetType].query = coordStr;
 
     const inputEl = pickerTargetType === 'start' ? els.startQuery : els.endQuery;
+    const labelEl = pickerTargetType === 'start' ? els.startLabel : els.endLabel;
     const statusEl = pickerTargetType === 'start' ? els.startStatus : els.endStatus;
+
     inputEl.value = coordStr;
-    statusEl.textContent = `Map Pin Locked: ${coordStr}`;
+    if (pickerDetectedName && !labelEl.value.trim()) {
+      labelEl.value = pickerDetectedName;
+      appState[pickerTargetType].label = pickerDetectedName;
+    }
+    statusEl.textContent = pickerDetectedName
+      ? `Pin (${pickerDetectedName}): ${coordStr}`
+      : `Map Pin Locked: ${coordStr}`;
 
     els.mapPickerModal.classList.add('hidden');
     saveState();
