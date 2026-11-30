@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = 'mapstudio_pro_state_v4';
+  const STORAGE_KEY = 'mapstudio_pro_state_v5';
   const searchCache = new Map();
 
   const defaultState = {
@@ -18,12 +18,9 @@
     stops: [],
     mode: 'car',
     ratio: '9:16',
-    theme: 'day',           // 'day' | 'night'
-    stopBehavior: 'slow',   // 'slow' | 'halt'
-    haltSeconds: 1.5,       // 0.5 to 5 sec
-    titleEnabled: false,
-    titleText: '',
-    titlePos: { xPct: 50, yPct: 16 },
+    theme: 'day',
+    stopBehavior: 'slow',
+    haltSeconds: 1.5,
     maxSpeed: 60,
     routeZoom: 14,
     tilt: 48,
@@ -59,10 +56,6 @@
     haltSecondsWrap: document.getElementById('halt-seconds-wrap'),
     haltSeconds: document.getElementById('halt-seconds'),
     stopsContainer: document.getElementById('stops-container'),
-    toggleVideoTitle: document.getElementById('toggle-video-title'),
-    videoTitleText: document.getElementById('video-title-text'),
-    draggableTitleBadge: document.getElementById('draggable-title-badge'),
-    draggableTitleContent: document.getElementById('draggable-title-content'),
     pasteModal: document.getElementById('paste-modal'),
     pasteTextarea: document.getElementById('paste-textarea'),
     btnCancelPaste: document.getElementById('btn-cancel-paste'),
@@ -133,8 +126,8 @@
     if (!isFlight) {
       els.stopsModeHint.textContent =
         appState.mode === 'train'
-          ? '🚆 Train मोड: AI मुख्य रेलवे स्टेशनों के 1-शब्द हिंदी नाम और दूरी निकालेगा'
-          : '🛣️ Road मोड: AI हाईवे के मुख्य कस्बों/चौराहों के 1-शब्द हिंदी नाम और दूरी निकालेगा';
+          ? '🚆 Train मोड: मुख्य रेलवे स्टेशनों के 1-शब्द हिंदी नाम और दूरी डालें'
+          : '🛣️ Road मोड: हाईवे के मुख्य कस्बों/चौराहों के 1-शब्द हिंदी नाम और दूरी डालें';
     }
 
     els.haltSecondsWrap.classList.toggle('hidden', appState.stopBehavior !== 'halt');
@@ -154,10 +147,6 @@
       : 'Location not set';
 
     els.haltSeconds.value = appState.haltSeconds || 1.5;
-
-    els.toggleVideoTitle.checked = !!appState.titleEnabled;
-    els.videoTitleText.value = appState.titleText || '';
-    els.videoTitleText.classList.toggle('hidden', !appState.titleEnabled);
 
     els.setupSpeed.value = appState.maxSpeed;
     els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
@@ -504,7 +493,6 @@
     return true;
   }
 
-  // Gemini AI Auto Stops Generator
   els.btnAiStops.addEventListener('click', async () => {
     if (appState.mode === 'flight') return;
 
@@ -517,7 +505,7 @@
 
     els.btnAiStops.disabled = true;
     const origText = els.btnAiStops.textContent;
-    els.btnAiStops.textContent = '⏳ Searching Maps...';
+    els.btnAiStops.textContent = '⏳ Searching...';
 
     try {
       const res = await fetch('/api/gemini-stops', {
@@ -546,55 +534,15 @@
         appState.stops = aiStops;
         renderStopsList();
         saveState();
-        showToast(`✨ AI ने पूरे ${aiStops.length} हिंदी स्टॉप्स जोड़ दिए हैं!`);
+        showToast(`✨ AI ने ${aiStops.length} हिंदी स्टॉप्स जोड़ दिए हैं!`);
       }
     } catch (err) {
-      showToast(err.message || 'AI error — check GEMINI_API_KEY in Vercel');
+      showToast(err.message || 'AI quota exceeded — Paste Table का उपयोग करें');
     } finally {
       els.btnAiStops.disabled = false;
       els.btnAiStops.textContent = origText;
     }
   });
-
-  // Draggable Title Logic inside Video Frame
-  function setupDraggableTitle() {
-    const badge = els.draggableTitleBadge;
-    const frame = els.videoFrame;
-    let dragging = false;
-
-    function applySavedPos() {
-      badge.style.left = `${appState.titlePos.xPct}%`;
-      badge.style.top = `${appState.titlePos.yPct}%`;
-      badge.style.transform = 'translate(-50%, -50%)';
-    }
-
-    applySavedPos();
-
-    function onPointerDown(e) {
-      dragging = true;
-      badge.setPointerCapture(e.pointerId);
-    }
-
-    function onPointerMove(e) {
-      if (!dragging) return;
-      const rect = frame.getBoundingClientRect();
-      const xPct = Math.max(15, Math.min(85, ((e.clientX - rect.left) / rect.width) * 100));
-      const yPct = Math.max(12, Math.min(90, ((e.clientY - rect.top) / rect.height) * 100));
-      appState.titlePos = { xPct, yPct };
-      applySavedPos();
-    }
-
-    function onPointerUp(e) {
-      if (!dragging) return;
-      dragging = false;
-      badge.releasePointerCapture(e.pointerId);
-      saveState();
-    }
-
-    badge.addEventListener('pointerdown', onPointerDown);
-    badge.addEventListener('pointermove', onPointerMove);
-    badge.addEventListener('pointerup', onPointerUp);
-  }
 
   attachAutocomplete(els.startQuery, els.startSuggestions, 'start');
   attachAutocomplete(els.endQuery, els.endSuggestions, 'end');
@@ -660,17 +608,6 @@
     saveState();
   });
 
-  els.toggleVideoTitle.addEventListener('change', () => {
-    appState.titleEnabled = els.toggleVideoTitle.checked;
-    els.videoTitleText.classList.toggle('hidden', !appState.titleEnabled);
-    saveState();
-  });
-
-  els.videoTitleText.addEventListener('input', () => {
-    appState.titleText = els.videoTitleText.value;
-    saveState();
-  });
-
   els.setupSpeed.addEventListener('input', () => {
     appState.maxSpeed = Number(els.setupSpeed.value);
     els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
@@ -717,7 +654,6 @@
     showToast('Settings reset to default');
   });
 
-  // Launch Studio (Step 2)
   els.btnLaunchStudio.addEventListener('click', async () => {
     els.btnLaunchStudio.disabled = true;
     els.btnLaunchStudio.textContent = 'Preparing Route...';
@@ -740,14 +676,6 @@
     if (appState.ratio === '9:16') els.videoFrame.classList.add('ratio-9-16');
     else if (appState.ratio === '16:9') els.videoFrame.classList.add('ratio-16-9');
     else els.videoFrame.classList.add('ratio-1-1');
-
-    // Configure Optional Draggable Title
-    if (appState.titleEnabled && appState.titleText.trim()) {
-      els.draggableTitleContent.textContent = appState.titleText.trim();
-      els.draggableTitleBadge.classList.remove('hidden');
-    } else {
-      els.draggableTitleBadge.classList.add('hidden');
-    }
 
     els.btnLiveTheme.textContent = appState.theme === 'night' ? '☀️ Day' : '🌙 Night';
     els.liveSpeed.value = appState.maxSpeed;
@@ -831,6 +759,5 @@
     }
   });
 
-  setupDraggableTitle();
   hydrateUI();
 })();
