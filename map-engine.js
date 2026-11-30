@@ -13,15 +13,23 @@
   let smoothedScreenAngle = null;
   let onCompleteCallback = null;
 
+  // Brief Halt runtime state
+  let activeHaltStopIdx = -1;
+  let haltRemainingSec = 0;
+  let completedHaltIndices = new Set();
+
   const overlayCanvas = document.getElementById('overlay-canvas');
   const ctx = overlayCanvas.getContext('2d');
 
   const hudSpeed = document.getElementById('hud-speed');
   const hudCovered = document.getElementById('hud-covered');
-  const hudRemaining = document.getElementById('hud-remaining');
+  const hudTotal = document.getElementById('hud-total');
+  const hudProgressFill = document.getElementById('hud-progress-fill');
+  const hudProgressDot = document.getElementById('hud-progress-dot');
   const scrubber = document.getElementById('timeline-scrubber');
 
   function getMapStyle() {
+    const isNight = state && state.theme === 'night';
     return {
       version: 8,
       projection: { type: 'globe' },
@@ -46,13 +54,27 @@
           id: 'satellite-base',
           type: 'raster',
           source: 'esriSatellite',
-          paint: { 'raster-saturation': 0.08, 'raster-contrast': 0.08 }
+          paint: isNight
+            ? {
+                'raster-brightness-max': 0.34,
+                'raster-brightness-min': 0.02,
+                'raster-saturation': -0.35,
+                'raster-contrast': 0.25,
+                'raster-hue-rotate': 200
+              }
+            : {
+                'raster-brightness-max': 1,
+                'raster-brightness-min': 0,
+                'raster-saturation': 0.08,
+                'raster-contrast': 0.08,
+                'raster-hue-rotate': 0
+              }
         },
         {
           id: 'place-labels',
           type: 'raster',
           source: 'esriLabels',
-          paint: { 'raster-opacity': 0.85 }
+          paint: { 'raster-opacity': isNight ? 0.65 : 0.85 }
         }
       ]
     };
@@ -65,8 +87,15 @@
     smoothedBearing = null;
     smoothedScreenAngle = null;
     wheelPhase = 0;
+    activeHaltStopIdx = -1;
+    haltRemainingSec = 0;
+    completedHaltIndices.clear();
 
     buildRouteData();
+
+    if (hudTotal) {
+      hudTotal.textContent = Math.round(totalKm);
+    }
 
     if (map) {
       map.remove();
@@ -104,7 +133,7 @@
     if (coords.length < 2) return;
 
     routeLine = turf.lineString(coords);
-    totalKm = Math.max(0.2, turf.length(routeLine, { units: 'kilometers' }));
+    totalKm = Math.max(1, turf.length(routeLine, { units: 'kilometers' }));
 
     if (state.mode === 'flight') {
       computedStops = [];
@@ -135,6 +164,7 @@
     const isFlight = state.mode === 'flight';
     const isTrain = state.mode === 'train';
     const isRoadVehicle = state.mode === 'car' || state.mode === 'bus' || state.mode === 'bike';
+    const isNight = state.theme === 'night';
 
     map.addSource('full-route', {
       type: 'geojson',
@@ -146,44 +176,76 @@
       data: turf.lineString([state.routeCoords[0], state.routeCoords[0]])
     });
 
+    // Night Mode Golden Streetlights Glow along Road
+    map.addLayer({
+      id: 'night-streetlights-glow',
+      type: 'line',
+      source: 'full-route',
+      layout: { 'line-join': 'round', 'line-cap': 'butt' },
+      paint: {
+        'line-color': '#fbbf24',
+        'line-width': 18,
+        'line-dasharray': [0.25, 2.8],
+        'line-blur': 4,
+        'line-opacity': isNight && !isFlight ? 0.72 : 0
+      }
+    });
+
+    map.addLayer({
+      id: 'night-streetlights-bulbs',
+      type: 'line',
+      source: 'full-route',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': '#fef08a',
+        'line-width': 14,
+        'line-dasharray': [0.08, 2.97],
+        'line-opacity': isNight && !isFlight ? 0.92 : 0
+      }
+    });
+
+    // Road Shoulder
     map.addLayer({
       id: 'road-shoulder-layer',
       type: 'line',
       source: 'full-route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
-        'line-color': isFlight ? '#38bdf8' : '#e2e8f0',
+        'line-color': isFlight ? '#38bdf8' : isNight ? '#64748b' : '#e2e8f0',
         'line-width': isFlight ? 2.5 : 13,
         'line-dasharray': isFlight ? [3, 3] : [1, 0],
         'line-opacity': isFlight ? 0.55 : 0.85
       }
     });
 
+    // Asphalt Road Surface
     map.addLayer({
       id: 'road-tarmac-layer',
       type: 'line',
       source: 'full-route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
-        'line-color': state.borderColor,
+        'line-color': isNight ? '#090d16' : state.borderColor,
         'line-width': isFlight ? 0 : 10,
         'line-opacity': isFlight ? 0 : 0.96
       }
     });
 
+    // Center Highway Dashed Lane Markings
     map.addLayer({
       id: 'road-center-dashes',
       type: 'line',
       source: 'full-route',
       layout: { 'line-join': 'round', 'line-cap': 'butt' },
       paint: {
-        'line-color': '#f8fafc',
+        'line-color': isNight ? '#fde047' : '#f8fafc',
         'line-width': 1.6,
         'line-dasharray': [2.5, 2.5],
-        'line-opacity': isRoadVehicle ? 0.75 : 0
+        'line-opacity': isRoadVehicle ? 0.78 : 0
       }
     });
 
+    // Covered Path Progress Glow
     map.addLayer({
       id: 'covered-route-glow',
       type: 'line',
@@ -191,9 +253,9 @@
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
         'line-color': isFlight ? '#ffffff' : state.pathColor,
-        'line-width': isFlight ? 8 : 12,
-        'line-opacity': 0.35,
-        'line-blur': 3
+        'line-width': isFlight ? 8 : isNight ? 15 : 12,
+        'line-opacity': isNight ? 0.55 : 0.35,
+        'line-blur': 4
       }
     });
 
@@ -205,10 +267,11 @@
       paint: {
         'line-color': isFlight ? '#e0f2fe' : state.pathColor,
         'line-width': isFlight ? 3.5 : 7.5,
-        'line-opacity': 0.96
+        'line-opacity': 0.98
       }
     });
 
+    // Railway Sleepers & Steel Rails
     map.addLayer({
       id: 'train-sleepers-layer',
       type: 'line',
@@ -240,8 +303,8 @@
     if (!container) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = container.getBoundingClientRect();
-    overlayCanvas.width = Math.round(rect.width * dpr);
-    overlayCanvas.height = Math.round(rect.height * dpr);
+    overlayCanvas.width = Math.floor(rect.width * dpr);
+    overlayCanvas.height = Math.floor(rect.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
@@ -250,20 +313,60 @@
     resizeOverlay();
   });
 
-  function getSpeedFactor(travelFrac) {
-    const edgeEase = Math.sin(Math.min(1, Math.max(0.02, travelFrac)) * Math.PI);
-    let factor = 0.35 + 0.65 * Math.pow(edgeEase, 0.45);
+  // Smooth Physics Braking Curve + Highlight Detection near Stops
+  function evaluateKinematics(travelFrac) {
+    // Smooth acceleration from start & deceleration at destination
+    const edgeEase = Math.sin(Math.min(1, Math.max(0.015, travelFrac)) * Math.PI);
+    let factor = 0.25 + 0.75 * Math.pow(edgeEase, 0.42);
+    let isBraking = travelFrac > 0.93;
+    let highlightedStopIdx = -1;
 
     if (state.mode !== 'flight') {
-      for (const stop of computedStops) {
-        const dist = Math.abs(travelFrac - stop.fraction);
-        if (dist < 0.065) {
-          const dip = 0.24 + 0.76 * (dist / 0.065);
-          factor = Math.min(factor, dip);
+      const approachRadius = 0.065;
+      const departRadius = 0.045;
+
+      for (let i = 0; i < computedStops.length; i++) {
+        const stop = computedStops[i];
+        const delta = stop.fraction - travelFrac; // +ve when approaching, -ve after passing
+
+        if (delta >= 0 && delta < approachRadius) {
+          // Smooth braking curve approaching stop
+          const norm = delta / approachRadius; // 1 -> 0
+          const minCrawl = state.stopBehavior === 'halt' ? 0.04 : 0.14;
+          const brakeCurve = minCrawl + (1 - minCrawl) * Math.pow(norm, 1.5);
+          if (brakeCurve < factor) {
+            factor = brakeCurve;
+            isBraking = true;
+          }
+          if (delta < 0.025) {
+            highlightedStopIdx = i;
+          }
+        } else if (delta < 0 && Math.abs(delta) < departRadius) {
+          // Smooth acceleration leaving stop (brake lights OFF)
+          const norm = Math.abs(delta) / departRadius; // 0 -> 1
+          const minCrawl = state.stopBehavior === 'halt' ? 0.08 : 0.14;
+          const accelCurve = minCrawl + (1 - minCrawl) * Math.pow(norm, 0.8);
+          if (accelCurve < factor) {
+            factor = accelCurve;
+          }
+          if (Math.abs(delta) < 0.02) {
+            highlightedStopIdx = i;
+          }
         }
       }
     }
-    return Math.max(0.18, factor);
+
+    if (activeHaltStopIdx !== -1) {
+      factor = 0;
+      isBraking = true;
+      highlightedStopIdx = activeHaltStopIdx;
+    }
+
+    return {
+      factor: Math.max(0, factor),
+      isBraking,
+      highlightedStopIdx
+    };
   }
 
   function startLoop() {
@@ -275,20 +378,48 @@
       lastTimestamp = ts;
 
       if (isPlaying && state && routeLine) {
-        const introShare = state.earthZoomIn ? 0.16 : 0;
-        const outroShare = state.earthZoomOut ? 0.14 : 0;
+        const introShare = state.earthZoomIn ? 0.15 : 0;
+        const outroShare = state.earthZoomOut ? 0.13 : 0;
         const travelShare = 1 - introShare - outroShare;
 
-        const baseTravelSec = Math.max(7, Math.min(48, (60 / state.maxSpeed) * 14));
+        // Scales down to ultra-slow 5 km/h
+        const safeSpeed = Math.max(5, state.maxSpeed);
+        const baseTravelSec = Math.max(7, Math.min(75, (60 / safeSpeed) * 14));
         const totalDuration = baseTravelSec / travelShare;
 
-        let stepScale = 1;
         if (progress > introShare && progress < 1 - outroShare) {
           const travelFrac = (progress - introShare) / travelShare;
-          stepScale = getSpeedFactor(travelFrac);
-        }
 
-        progress += (dt / totalDuration) * stepScale;
+          // Check if Brief Halt should trigger at a stop
+          if (state.mode !== 'flight' && state.stopBehavior === 'halt') {
+            if (activeHaltStopIdx !== -1) {
+              haltRemainingSec -= dt;
+              if (haltRemainingSec <= 0) {
+                completedHaltIndices.add(activeHaltStopIdx);
+                activeHaltStopIdx = -1;
+                haltRemainingSec = 0;
+              }
+            } else {
+              for (let i = 0; i < computedStops.length; i++) {
+                if (!completedHaltIndices.has(i) && Math.abs(travelFrac - computedStops[i].fraction) < 0.006) {
+                  activeHaltStopIdx = i;
+                  haltRemainingSec = Math.max(0.5, Math.min(5, Number(state.haltSeconds) || 1.5));
+                  // Snap cleanly onto stop fraction
+                  progress = introShare + computedStops[i].fraction * travelShare;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (activeHaltStopIdx === -1) {
+            const kin = evaluateKinematics(travelFrac);
+            const stepScale = Math.max(0.12, kin.factor);
+            progress += (dt / totalDuration) * stepScale;
+          }
+        } else {
+          progress += dt / totalDuration;
+        }
 
         if (progress >= 1) {
           progress = 1;
@@ -316,14 +447,16 @@
 
     scrubber.value = Math.round(p * 1000);
 
-    const introShare = state.earthZoomIn ? 0.16 : 0;
-    const outroShare = state.earthZoomOut ? 0.14 : 0;
+    const introShare = state.earthZoomIn ? 0.15 : 0;
+    const outroShare = state.earthZoomOut ? 0.13 : 0;
     const travelShare = 1 - introShare - outroShare;
 
     let travelFrac = 0;
     let camZoom = state.routeZoom;
     let camPitch = state.tilt;
     let currentSpeedKmh = 0;
+    let isBraking = false;
+    let highlightedStopIdx = -1;
 
     if (p < introShare) {
       const t = easeInOutCubic(p / introShare);
@@ -335,21 +468,26 @@
       travelFrac = Math.min(1, Math.max(0, (p - introShare) / travelShare));
       camZoom = state.routeZoom;
       camPitch = state.tilt;
-      const factor = getSpeedFactor(travelFrac);
+
+      const kin = evaluateKinematics(travelFrac);
+      isBraking = kin.isBraking;
+      highlightedStopIdx = kin.highlightedStopIdx;
+
       const modeMult = state.mode === 'flight' ? 4.5 : 1;
-      currentSpeedKmh = Math.round(state.maxSpeed * factor * modeMult);
-      wheelPhase += (Math.min(180, currentSpeedKmh) / 45) * 0.45;
+      currentSpeedKmh = activeHaltStopIdx !== -1 ? 0 : Math.round(state.maxSpeed * kin.factor * modeMult);
+      if (currentSpeedKmh > 0) {
+        wheelPhase += (Math.min(180, currentSpeedKmh) / 45) * 0.45;
+      }
     } else {
       travelFrac = 1;
       const t = easeInOutCubic((p - (1 - outroShare)) / outroShare);
       camZoom = state.routeZoom - (state.routeZoom - 2.3) * t;
       camPitch = state.tilt * (1 - t);
       currentSpeedKmh = 0;
+      isBraking = true;
     }
 
     const coveredKm = totalKm * travelFrac;
-    const remainingKm = Math.max(0, totalKm - coveredKm);
-
     const currentPt = turf.along(routeLine, coveredKm, { units: 'kilometers' });
     const stepAheadKm = Math.max(0.02, Math.min(0.22, totalKm * 0.01));
     const lookAheadPt = turf.along(
@@ -381,7 +519,6 @@
       if (activeSrc) activeSrc.setData(sliced);
     }
 
-    // Lock camera center directly onto vehicle position so vehicle NEVER disappears at high zoom!
     map.jumpTo({
       center: currentPt.geometry.coordinates,
       zoom: camZoom,
@@ -409,35 +546,61 @@
       smoothedScreenAngle += aDiff * 0.25;
     }
 
-    hudSpeed.textContent = `${currentSpeedKmh} km/h`;
-    hudCovered.textContent = `${coveredKm.toFixed(1)} km`;
-    hudRemaining.textContent = `${remainingKm.toFixed(1)} km`;
+    // Update Integer Speedometer & Mini Progress Bar HUD
+    const pct = Math.min(100, Math.max(0, travelFrac * 100));
+    hudSpeed.textContent = Math.round(currentSpeedKmh);
+    hudCovered.textContent = Math.round(coveredKm);
+    if (hudTotal) hudTotal.textContent = Math.round(totalKm);
+    if (hudProgressFill) hudProgressFill.style.width = `${pct}%`;
+    if (hudProgressDot) hudProgressDot.style.left = `${pct}%`;
 
-    drawOverlay(currentPt.geometry.coordinates, smoothedScreenAngle, travelFrac, currentSpeedKmh > 0, camZoom);
+    drawOverlay(
+      currentPt.geometry.coordinates,
+      smoothedScreenAngle,
+      travelFrac,
+      currentSpeedKmh > 0,
+      isBraking,
+      highlightedStopIdx,
+      camZoom
+    );
   }
 
-  function drawOverlay(vehicleLngLat, screenAngleRad, travelFrac, isMoving, camZoom) {
+  function drawOverlay(vehicleLngLat, screenAngleRad, travelFrac, isMoving, isBraking, highlightedStopIdx, camZoom) {
     const w = overlayCanvas.clientWidth;
     const h = overlayCanvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
 
+    const isNight = state.theme === 'night';
+
+    // Subtle atmospheric night vignette when Night Mode is active
+    if (isNight) {
+      const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.25, w / 2, h / 2, Math.max(w, h) * 0.75);
+      vig.addColorStop(0, 'rgba(2, 6, 23, 0)');
+      vig.addColorStop(1, 'rgba(2, 6, 23, 0.42)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 1. Draw Intermediate Stops with Pop-Up Highlight when vehicle slows/halts
     if (state.mode !== 'flight' && camZoom >= 9.5) {
-      computedStops.forEach((stop) => {
+      computedStops.forEach((stop, idx) => {
         const screenPt = map.project(stop.coord);
         if (screenPt.x < -80 || screenPt.x > w + 80 || screenPt.y < -80 || screenPt.y > h + 80) return;
 
         const passed = travelFrac >= stop.fraction - 0.005;
-        drawStopMarker(ctx, screenPt.x, screenPt.y, stop.name, stop.side, passed);
+        const isPopped = idx === highlightedStopIdx;
+        drawStopMarker(ctx, screenPt.x, screenPt.y, stop.name, stop.side, passed, isPopped);
       });
     }
 
+    // 2. Draw Start & Destination Bold Hindi Badges
     const startPt = map.project(state.routeCoords[0]);
     const endPt = map.project(state.routeCoords[state.routeCoords.length - 1]);
 
     drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true);
     drawEndpointBadge(ctx, endPt.x, endPt.y, state.end.displayLabel, '#ef4444', false);
 
-    // Guarantee vehicle is always drawn centered at screen middle (with exact map.project fallback)
+    // 3. Draw Vehicle Centered at Screen Middle
     const vPt = map.project(vehicleLngLat);
     const drawX = Number.isFinite(vPt.x) ? vPt.x : w / 2;
     const drawY = Number.isFinite(vPt.y) ? vPt.y : h / 2;
@@ -447,16 +610,16 @@
     ctx.rotate(screenAngleRad);
 
     if (state.mode === 'train') {
-      drawTrainSprite(ctx, wheelPhase);
+      drawTrainSprite(ctx, wheelPhase, isNight);
     } else if (state.mode === 'bus') {
-      drawBusSprite(ctx, wheelPhase, isMoving);
+      drawBusSprite(ctx, wheelPhase, isMoving, isBraking, isNight);
     } else if (state.mode === 'bike') {
-      drawBikeSprite(ctx, wheelPhase, isMoving);
+      drawBikeSprite(ctx, wheelPhase, isMoving, isBraking, isNight);
     } else if (state.mode === 'flight') {
       const altitude = Math.sin(travelFrac * Math.PI);
       drawPlaneSprite(ctx, altitude);
     } else {
-      drawCarSprite(ctx, wheelPhase, isMoving);
+      drawCarSprite(ctx, wheelPhase, isMoving, isBraking, isNight);
     }
 
     ctx.restore();
@@ -482,7 +645,7 @@
     const boxX = x - boxW / 2;
     const boxY = isStart ? y + 12 : y - boxH - 12;
 
-    c.fillStyle = 'rgba(9, 13, 22, 0.86)';
+    c.fillStyle = 'rgba(9, 13, 22, 0.88)';
     roundRect(c, boxX, boxY, boxW, boxH, 9);
     c.fill();
 
@@ -497,8 +660,15 @@
     c.restore();
   }
 
-  function drawStopMarker(c, x, y, name, side, passed) {
+  function drawStopMarker(c, x, y, name, side, passed, isPopped) {
     c.save();
+
+    // Pop-up zoom & glow when vehicle arrives/slows at this stop
+    if (isPopped) {
+      c.translate(x, y);
+      c.scale(1.24, 1.24);
+      c.translate(-x, -y);
+    }
 
     const flagX = x + side * 12;
     const flagY = y - 16;
@@ -510,7 +680,7 @@
     c.lineTo(flagX, flagY);
     c.stroke();
 
-    c.fillStyle = passed ? '#22c55e' : '#f59e0b';
+    c.fillStyle = passed || isPopped ? '#22c55e' : '#f59e0b';
     c.beginPath();
     c.moveTo(flagX, flagY);
     c.lineTo(flagX + side * 12, flagY + 4);
@@ -519,7 +689,7 @@
     c.fill();
 
     c.font = '700 12.5px "Noto Sans Devanagari", "Inter", sans-serif';
-    const checkPrefix = passed ? '✓ ' : '';
+    const checkPrefix = passed || isPopped ? '✓ ' : '';
     const displayText = `${checkPrefix}${name}`;
     const textW = c.measureText(displayText).width;
     const boxW = textW + 16;
@@ -527,15 +697,25 @@
     const boxX = side === 1 ? flagX + 8 : flagX - boxW - 8;
     const boxY = y - boxH / 2;
 
-    c.fillStyle = passed ? 'rgba(6, 78, 59, 0.92)' : 'rgba(15, 23, 42, 0.85)';
+    if (isPopped) {
+      c.shadowColor = 'rgba(34, 197, 94, 0.85)';
+      c.shadowBlur = 14;
+    }
+
+    c.fillStyle = isPopped
+      ? 'rgba(5, 150, 105, 0.96)'
+      : passed
+      ? 'rgba(6, 78, 59, 0.92)'
+      : 'rgba(15, 23, 42, 0.86)';
     roundRect(c, boxX, boxY, boxW, boxH, 7);
     c.fill();
 
-    c.lineWidth = 1.2;
-    c.strokeStyle = passed ? '#22c55e' : 'rgba(255,255,255,0.28)';
+    c.shadowBlur = 0;
+    c.lineWidth = isPopped ? 1.8 : 1.2;
+    c.strokeStyle = isPopped ? '#ffffff' : passed ? '#22c55e' : 'rgba(255,255,255,0.28)';
     c.stroke();
 
-    c.fillStyle = passed ? '#86efac' : '#f8fafc';
+    c.fillStyle = isPopped ? '#ffffff' : passed ? '#86efac' : '#f8fafc';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(displayText, boxX + boxW / 2, boxY + boxH / 2 + 1);
@@ -543,33 +723,57 @@
     c.restore();
   }
 
-  function drawCarSprite(c, phase, isMoving) {
+  function drawBrakeGlow(c, leftX, rightX, rearY, width, isBraking) {
+    if (!isBraking) return;
+    c.save();
+    c.shadowColor = '#ff1e1e';
+    c.shadowBlur = 16;
+    c.fillStyle = '#ff2a2a';
+    c.fillRect(leftX, rearY, width, 3.2);
+    c.fillRect(rightX, rearY, width, 3.2);
+
+    // Red taillight aura behind vehicle
+    const rearGlow = c.createRadialGradient(0, rearY + 6, 1, 0, rearY + 6, 20);
+    rearGlow.addColorStop(0, 'rgba(239, 68, 68, 0.72)');
+    rearGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    c.fillStyle = rearGlow;
+    c.beginPath();
+    c.arc(0, rearY + 6, 20, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+
+  // Premium Top-Down Car
+  function drawCarSprite(c, phase, isMoving, isBraking, isNight) {
     const vibX = isMoving ? Math.sin(phase * 14) * 0.25 : 0;
     c.translate(vibX, 0);
 
-    const beamGrad = c.createLinearGradient(0, -21, 0, -56);
-    beamGrad.addColorStop(0, 'rgba(254, 249, 195, 0.5)');
+    // Headlight Beams (3x brighter and longer in Night Mode)
+    const beamLen = isNight ? -92 : -56;
+    const beamSpread = isNight ? 28 : 18;
+    const beamAlpha = isNight ? 0.82 : 0.48;
+    const beamGrad = c.createLinearGradient(0, -21, 0, beamLen);
+    beamGrad.addColorStop(0, `rgba(254, 249, 195, ${beamAlpha})`);
     beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
     c.fillStyle = beamGrad;
     c.beginPath();
     c.moveTo(-8, -21);
-    c.lineTo(-18, -56);
-    c.lineTo(18, -56);
+    c.lineTo(-beamSpread, beamLen);
+    c.lineTo(beamSpread, beamLen);
     c.lineTo(8, -21);
     c.closePath();
     c.fill();
 
-    const wheelCoords = [
+    // Rolling Tires
+    [
       [-12.5, -14],
       [9, -14],
       [-12.5, 7],
       [9, 7]
-    ];
-    wheelCoords.forEach(([wx, wy]) => {
+    ].forEach(([wx, wy]) => {
       c.fillStyle = '#090d16';
       roundRect(c, wx, wy, 3.8, 8.5, 1.6);
       c.fill();
-
       const treadY = (phase * 12) % 6;
       c.fillStyle = '#64748b';
       c.fillRect(wx + 0.5, wy + 1 + treadY, 2.8, 1.4);
@@ -626,23 +830,26 @@
     c.fillRect(-8.5, -20.8, 4.5, 2);
     c.fillRect(4, -20.8, 4.5, 2);
 
-    c.fillStyle = '#ef4444';
-    c.fillRect(-8.5, 19, 4.5, 2.2);
-    c.fillRect(4, 19, 4.5, 2.2);
+    // Brake Lights (OFF when accelerating, bright RED + glow when braking/halted)
+    drawBrakeGlow(c, -9, 4, 18.8, 5, isBraking);
   }
 
-  function drawBusSprite(c, phase, isMoving) {
+  // Realistic Top-Down Bus
+  function drawBusSprite(c, phase, isMoving, isBraking, isNight) {
     const vibX = isMoving ? Math.sin(phase * 12) * 0.2 : 0;
     c.translate(vibX, 0);
 
-    const beamGrad = c.createLinearGradient(0, -32, 0, -68);
-    beamGrad.addColorStop(0, 'rgba(254, 249, 195, 0.5)');
+    const beamLen = isNight ? -105 : -68;
+    const beamSpread = isNight ? 32 : 22;
+    const beamAlpha = isNight ? 0.85 : 0.48;
+    const beamGrad = c.createLinearGradient(0, -32, 0, beamLen);
+    beamGrad.addColorStop(0, `rgba(254, 249, 195, ${beamAlpha})`);
     beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
     c.fillStyle = beamGrad;
     c.beginPath();
     c.moveTo(-10, -32);
-    c.lineTo(-22, -68);
-    c.lineTo(22, -68);
+    c.lineTo(-beamSpread, beamLen);
+    c.lineTo(beamSpread, beamLen);
     c.lineTo(10, -32);
     c.closePath();
     c.fill();
@@ -696,20 +903,22 @@
     c.fillRect(-10.5, -31.8, 5, 2);
     c.fillRect(5.5, -31.8, 5, 2);
 
-    c.fillStyle = '#ef4444';
-    c.fillRect(-10.5, 30, 5, 2);
-    c.fillRect(5.5, 30, 5, 2);
+    // Bus Red Brake Lights
+    drawBrakeGlow(c, -11, 5.5, 29.8, 5.5, isBraking);
   }
 
-  function drawTrainSprite(c, phase) {
-    const grad = c.createLinearGradient(0, -36, 0, -72);
-    grad.addColorStop(0, 'rgba(224, 242, 254, 0.5)');
+  // Realistic Top-Down Train
+  function drawTrainSprite(c, phase, isNight) {
+    const beamLen = isNight ? -115 : -72;
+    const beamAlpha = isNight ? 0.85 : 0.48;
+    const grad = c.createLinearGradient(0, -36, 0, beamLen);
+    grad.addColorStop(0, `rgba(224, 242, 254, ${beamAlpha})`);
     grad.addColorStop(1, 'rgba(224, 242, 254, 0)');
     c.fillStyle = grad;
     c.beginPath();
     c.moveTo(-6, -36);
-    c.lineTo(-15, -72);
-    c.lineTo(15, -72);
+    c.lineTo(-22, beamLen);
+    c.lineTo(22, beamLen);
     c.lineTo(6, -36);
     c.closePath();
     c.fill();
@@ -744,18 +953,21 @@
     c.stroke();
   }
 
-  function drawBikeSprite(c, phase, isMoving) {
+  // High-Detail Sports Bike
+  function drawBikeSprite(c, phase, isMoving, isBraking, isNight) {
     const lean = isMoving ? Math.sin(phase * 6) * 0.04 : 0;
     c.rotate(lean);
 
-    const beamGrad = c.createLinearGradient(0, -21, 0, -54);
-    beamGrad.addColorStop(0, 'rgba(254, 249, 195, 0.55)');
+    const beamLen = isNight ? -85 : -54;
+    const beamAlpha = isNight ? 0.85 : 0.52;
+    const beamGrad = c.createLinearGradient(0, -21, 0, beamLen);
+    beamGrad.addColorStop(0, `rgba(254, 249, 195, ${beamAlpha})`);
     beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
     c.fillStyle = beamGrad;
     c.beginPath();
     c.moveTo(-4, -21);
-    c.lineTo(-14, -54);
-    c.lineTo(14, -54);
+    c.lineTo(-20, beamLen);
+    c.lineTo(20, beamLen);
     c.lineTo(4, -21);
     c.closePath();
     c.fill();
@@ -816,8 +1028,15 @@
     c.lineWidth = 2.5;
     c.stroke();
 
-    c.fillStyle = '#ef4444';
-    c.fillRect(-2.5, 19.5, 5, 2);
+    // Bike Brake Light (only lit when braking/stopped)
+    if (isBraking) {
+      c.save();
+      c.shadowColor = '#ff1e1e';
+      c.shadowBlur = 14;
+      c.fillStyle = '#ff2a2a';
+      c.fillRect(-3, 19.2, 6, 2.8);
+      c.restore();
+    }
   }
 
   function drawPlaneSprite(c, altitude) {
@@ -928,6 +1147,9 @@
     lastTimestamp = null;
     smoothedBearing = null;
     smoothedScreenAngle = null;
+    activeHaltStopIdx = -1;
+    haltRemainingSec = 0;
+    completedHaltIndices.clear();
     onCompleteCallback = onDone || null;
     isPlaying = true;
     startLoop();
@@ -935,14 +1157,45 @@
 
   function seek(norm) {
     progress = Math.max(0, Math.min(1, norm));
+    activeHaltStopIdx = -1;
+    haltRemainingSec = 0;
     renderFrame(progress);
   }
 
   function updateConfig(newState) {
+    const prevTheme = state ? state.theme : 'day';
     state = newState;
     if (!map) return;
+
+    // Live Day/Night theme switch
+    if (prevTheme !== state.theme) {
+      const isNight = state.theme === 'night';
+      const isFlight = state.mode === 'flight';
+
+      if (map.getLayer('satellite-base')) {
+        map.setPaintProperty('satellite-base', 'raster-brightness-max', isNight ? 0.34 : 1);
+        map.setPaintProperty('satellite-base', 'raster-brightness-min', isNight ? 0.02 : 0);
+        map.setPaintProperty('satellite-base', 'raster-saturation', isNight ? -0.35 : 0.08);
+        map.setPaintProperty('satellite-base', 'raster-contrast', isNight ? 0.25 : 0.08);
+        map.setPaintProperty('satellite-base', 'raster-hue-rotate', isNight ? 200 : 0);
+      }
+      if (map.getLayer('night-streetlights-glow')) {
+        map.setPaintProperty('night-streetlights-glow', 'line-opacity', isNight && !isFlight ? 0.72 : 0);
+      }
+      if (map.getLayer('night-streetlights-bulbs')) {
+        map.setPaintProperty('night-streetlights-bulbs', 'line-opacity', isNight && !isFlight ? 0.92 : 0);
+      }
+      if (map.getLayer('road-center-dashes')) {
+        map.setPaintProperty('road-center-dashes', 'line-color', isNight ? '#fde047' : '#f8fafc');
+      }
+    }
+
     if (map.getLayer('road-tarmac-layer')) {
-      map.setPaintProperty('road-tarmac-layer', 'line-color', state.borderColor);
+      map.setPaintProperty(
+        'road-tarmac-layer',
+        'line-color',
+        state.theme === 'night' ? '#090d16' : state.borderColor
+      );
     }
     if (map.getLayer('covered-route-main') && state.mode !== 'flight') {
       map.setPaintProperty('covered-route-main', 'line-color', state.pathColor);
