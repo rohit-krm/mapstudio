@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = 'mapstudio_pro_state_v2';
+  const STORAGE_KEY = 'mapstudio_pro_state_v3';
 
   const defaultState = {
     start: {
@@ -22,8 +22,8 @@
     tilt: 48,
     earthZoomIn: true,
     earthZoomOut: false,
-    pathColor: '#22c55e',   // Covered road green color
-    borderColor: '#1e293b', // Asphalt road base color
+    pathColor: '#22c55e',
+    borderColor: '#1e293b',
     totalDistanceKm: 0,
     routeCoords: []
   };
@@ -43,6 +43,10 @@
     endStatus: document.getElementById('end-coords-status'),
     btnCalcDistance: document.getElementById('btn-calc-distance'),
     distanceResult: document.getElementById('distance-result'),
+    stopsSection: document.getElementById('stops-section'),
+    stopsModeHint: document.getElementById('stops-mode-hint'),
+    aiMaxStops: document.getElementById('ai-max-stops'),
+    btnAiStops: document.getElementById('btn-ai-stops'),
     btnPasteStops: document.getElementById('btn-paste-stops'),
     btnAddStop: document.getElementById('btn-add-stop'),
     stopsContainer: document.getElementById('stops-container'),
@@ -108,6 +112,18 @@
     }, duration);
   }
 
+  function updateModeDependentUI() {
+    const isFlight = appState.mode === 'flight';
+    els.stopsSection.classList.toggle('hidden', isFlight);
+
+    if (!isFlight) {
+      els.stopsModeHint.textContent =
+        appState.mode === 'train'
+          ? '🚆 Train मोड: AI मुख्य रेलवे स्टेशनों के 1-शब्द हिंदी नाम और दूरी निकालेगा'
+          : '🛣️ Road मोड: AI हाईवे के मुख्य कस्बों/चौराहों के 1-शब्द हिंदी नाम और दूरी निकालेगा';
+    }
+  }
+
   function hydrateUI() {
     els.startQuery.value = appState.start.query || '';
     els.startLabel.value = appState.start.label || '';
@@ -141,6 +157,7 @@
       btn.classList.toggle('active', btn.dataset.ratio === appState.ratio);
     });
 
+    updateModeDependentUI();
     renderStopsList();
   }
 
@@ -186,11 +203,9 @@
     return null;
   }
 
-  // India-Biased Live Autocomplete + Instant Google Maps Link Paste
   function attachAutocomplete(inputEl, listEl, type) {
     let debounceTimer;
 
-    // Instant resolve when user pastes a Google Maps link
     inputEl.addEventListener('paste', () => {
       setTimeout(() => {
         const val = inputEl.value.trim();
@@ -219,7 +234,6 @@
 
       debounceTimer = setTimeout(async () => {
         try {
-          // Bias towards India (lat=25.75, lon=82.68) so local cities/towns appear first
           const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(val)}&lat=25.75&lon=82.68&limit=6`;
           const res = await fetch(url);
           const data = await res.json();
@@ -285,14 +299,13 @@
     });
   }
 
-  // Stops Management + Clipboard Table Parser
   function renderStopsList() {
     els.stopsContainer.innerHTML = '';
     appState.stops.forEach((stop, idx) => {
       const row = document.createElement('div');
       row.className = 'stop-row';
       row.innerHTML = `
-        <input type="text" placeholder="स्टॉप का नाम (हिंदी/English) — जैसे: सतहरिया" value="${stop.name || ''}" data-idx="${idx}" class="stop-name-input" />
+        <input type="text" placeholder="स्टॉप (1 शब्द हिंदी) — जैसे: सतहरिया" value="${stop.name || ''}" data-idx="${idx}" class="stop-name-input" />
         <input type="number" step="0.5" min="0.5" placeholder="गंतव्य से दूरी (km)" value="${stop.kmFromDest || ''}" data-idx="${idx}" class="stop-km-input" />
         <button type="button" class="btn-remove-stop" data-idx="${idx}">✕</button>
       `;
@@ -335,12 +348,10 @@
 
     const parsed = [];
     for (const line of lines) {
-      // Skip header rows like "Stop Name | Distance"
       if (/^(stop|name|place|स्टॉप)/i.test(line) && /(distance|km|दूरी)/i.test(line)) {
         continue;
       }
 
-      // Split by tab, pipe, comma, or dash-before-number
       let parts = line.split(/\t|\|/).map((s) => s.trim()).filter(Boolean);
       if (parts.length < 2) {
         const match = line.match(/^(.+?)[\s,\-–—:]+(\d+(?:\.\d+)?)\s*(?:km|किलोमीटर|किमी)?$/i);
@@ -377,7 +388,7 @@
         if (count > 0) return;
       }
     } catch {
-      // Clipboard API blocked; open clean paste dialog
+      // Fallback modal
     }
     els.pasteTextarea.value = '';
     els.pasteModal.classList.remove('hidden');
@@ -411,7 +422,7 @@
     const endPt = [appState.end.lng, appState.end.lat];
 
     if (appState.mode === 'flight') {
-      const line = turf.greatCircle(turf.point(startPt), turf.point(endPt), { npoints: 160 });
+      const line = turf.greatCircle(turf.point(startPt), turf.point(endPt), { npoints: 180 });
       const coords = line.geometry.coordinates;
       const distKm = turf.length(line, { units: 'kilometers' });
       appState.routeCoords = coords;
@@ -447,6 +458,58 @@
     return true;
   }
 
+  // Gemini AI Auto Stops Generator
+  els.btnAiStops.addEventListener('click', async () => {
+    if (appState.mode === 'flight') return;
+
+    const ok = await computeRouteAndDistance();
+    if (!ok) return;
+
+    const startName = appState.start.label.trim() || appState.start.query.split(',')[0] || 'Start';
+    const endName = appState.end.label.trim() || appState.end.query.split(',')[0] || 'Jaunpur';
+    const maxStops = Number(els.aiMaxStops.value) || 5;
+
+    els.btnAiStops.disabled = true;
+    const origText = els.btnAiStops.textContent;
+    els.btnAiStops.textContent = '⏳ Generating...';
+
+    try {
+      const res = await fetch('/api/gemini-stops', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startName,
+          endName,
+          startCoords: { lat: appState.start.lat, lng: appState.start.lng },
+          endCoords: { lat: appState.end.lat, lng: appState.end.lng },
+          mode: appState.mode,
+          totalDistanceKm: appState.totalDistanceKm,
+          maxStops
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'AI stops generation failed');
+      }
+
+      const aiStops = data.stops || [];
+      if (!aiStops.length) {
+        showToast('इस छोटे रूट पर कोई प्रमुख स्टॉप नहीं मिला');
+      } else {
+        appState.stops = aiStops;
+        renderStopsList();
+        saveState();
+        showToast(`✨ AI ने ${aiStops.length} हिंदी स्टॉप्स जोड़ दिए हैं!`);
+      }
+    } catch (err) {
+      showToast(err.message || 'AI error — check GEMINI_API_KEY in Vercel');
+    } finally {
+      els.btnAiStops.disabled = false;
+      els.btnAiStops.textContent = origText;
+    }
+  });
+
   // Event Bindings
   attachAutocomplete(els.startQuery, els.startSuggestions, 'start');
   attachAutocomplete(els.endQuery, els.endSuggestions, 'end');
@@ -474,6 +537,7 @@
       document.querySelectorAll('#mode-selector .seg-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       appState.mode = btn.dataset.mode;
+      updateModeDependentUI();
       saveState();
     });
   });
