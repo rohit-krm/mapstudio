@@ -106,7 +106,6 @@
     routeLine = turf.lineString(coords);
     totalKm = Math.max(0.2, turf.length(routeLine, { units: 'kilometers' }));
 
-    // No intermediate stops in flight mode
     if (state.mode === 'flight') {
       computedStops = [];
       return;
@@ -147,7 +146,6 @@
       data: turf.lineString([state.routeCoords[0], state.routeCoords[0]])
     });
 
-    // 1. Road Shoulder (White Edge Line) or Flight Dashed Sky Corridor
     map.addLayer({
       id: 'road-shoulder-layer',
       type: 'line',
@@ -161,7 +159,6 @@
       }
     });
 
-    // 2. Asphalt Road Surface
     map.addLayer({
       id: 'road-tarmac-layer',
       type: 'line',
@@ -174,7 +171,6 @@
       }
     });
 
-    // 3. Center Highway Dashed Lane Markings (Car, Bus & Bike)
     map.addLayer({
       id: 'road-center-dashes',
       type: 'line',
@@ -188,7 +184,6 @@
       }
     });
 
-    // 4. Covered Path Progress / Plane Contrail Glow
     map.addLayer({
       id: 'covered-route-glow',
       type: 'line',
@@ -197,7 +192,7 @@
       paint: {
         'line-color': isFlight ? '#ffffff' : state.pathColor,
         'line-width': isFlight ? 8 : 12,
-        'line-opacity': isFlight ? 0.35 : 0.35,
+        'line-opacity': 0.35,
         'line-blur': 3
       }
     });
@@ -214,7 +209,6 @@
       }
     });
 
-    // 5. Automatic Railway Sleepers & Steel Rails (Train mode)
     map.addLayer({
       id: 'train-sleepers-layer',
       type: 'line',
@@ -342,7 +336,6 @@
       camZoom = state.routeZoom;
       camPitch = state.tilt;
       const factor = getSpeedFactor(travelFrac);
-      // Flight cruises at realistic airspeed multiplier
       const modeMult = state.mode === 'flight' ? 4.5 : 1;
       currentSpeedKmh = Math.round(state.maxSpeed * factor * modeMult);
       wheelPhase += (Math.min(180, currentSpeedKmh) / 45) * 0.45;
@@ -379,31 +372,23 @@
       smoothedBearing = rawBearing;
     } else {
       const diff = ((rawBearing - smoothedBearing + 540) % 360) - 180;
-      smoothedBearing += diff * 0.1; // Extra smooth camera rotation for clear road focus
+      smoothedBearing += diff * 0.1;
     }
 
-    // Update Covered Route GeoJSON
     if (coveredKm > 0.005) {
       const sliced = turf.lineSliceAlong(routeLine, 0, coveredKm, { units: 'kilometers' });
       const activeSrc = map.getSource('active-route');
       if (activeSrc) activeSrc.setData(sliced);
     }
 
-    // Road-Lookahead Camera Center (shifts focus slightly ahead of vehicle for clear road view)
-    const cameraTargetPt = turf.along(
-      routeLine,
-      Math.min(totalKm, coveredKm + Math.min(0.45, totalKm * 0.018)),
-      { units: 'kilometers' }
-    );
-
+    // Lock camera center directly onto vehicle position so vehicle NEVER disappears at high zoom!
     map.jumpTo({
-      center: cameraTargetPt.geometry.coordinates,
+      center: currentPt.geometry.coordinates,
       zoom: camZoom,
       pitch: camPitch,
       bearing: state.mode === 'flight' ? smoothedBearing * 0.2 : smoothedBearing * 0.42
     });
 
-    // Screen-space tangent angle for 100% straight vehicle alignment
     const p1 = map.project(
       coveredKm < totalKm - stepAheadKm ? currentPt.geometry.coordinates : lookBehindPt.geometry.coordinates
     );
@@ -436,7 +421,6 @@
     const h = overlayCanvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Draw Intermediate Stops ONLY when zoomed close enough to road (prevents Earth-zoom clutter)
     if (state.mode !== 'flight' && camZoom >= 9.5) {
       computedStops.forEach((stop) => {
         const screenPt = map.project(stop.coord);
@@ -447,18 +431,19 @@
       });
     }
 
-    // 2. Draw Start & Destination Bold Hindi Badges
     const startPt = map.project(state.routeCoords[0]);
     const endPt = map.project(state.routeCoords[state.routeCoords.length - 1]);
 
     drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true);
     drawEndpointBadge(ctx, endPt.x, endPt.y, state.end.displayLabel, '#ef4444', false);
 
-    // 3. Draw Realistic Vehicle Aligned Straight with Screen Path
+    // Guarantee vehicle is always drawn centered at screen middle (with exact map.project fallback)
     const vPt = map.project(vehicleLngLat);
+    const drawX = Number.isFinite(vPt.x) ? vPt.x : w / 2;
+    const drawY = Number.isFinite(vPt.y) ? vPt.y : h / 2;
 
     ctx.save();
-    ctx.translate(vPt.x, vPt.y);
+    ctx.translate(drawX, drawY);
     ctx.rotate(screenAngleRad);
 
     if (state.mode === 'train') {
@@ -468,7 +453,6 @@
     } else if (state.mode === 'bike') {
       drawBikeSprite(ctx, wheelPhase, isMoving);
     } else if (state.mode === 'flight') {
-      // Realistic altitude climb & descent curve (peaks at 50% of flight)
       const altitude = Math.sin(travelFrac * Math.PI);
       drawPlaneSprite(ctx, altitude);
     } else {
@@ -559,7 +543,6 @@
     c.restore();
   }
 
-  // Premium Top-Down Car
   function drawCarSprite(c, phase, isMoving) {
     const vibX = isMoving ? Math.sin(phase * 14) * 0.25 : 0;
     c.translate(vibX, 0);
@@ -648,12 +631,10 @@
     c.fillRect(4, 19, 4.5, 2.2);
   }
 
-  // Realistic Top-Down Tourist / Roadways Bus with Rolling Tires & AC Roof Pods
   function drawBusSprite(c, phase, isMoving) {
     const vibX = isMoving ? Math.sin(phase * 12) * 0.2 : 0;
     c.translate(vibX, 0);
 
-    // Headlights
     const beamGrad = c.createLinearGradient(0, -32, 0, -68);
     beamGrad.addColorStop(0, 'rgba(254, 249, 195, 0.5)');
     beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
@@ -666,7 +647,6 @@
     c.closePath();
     c.fill();
 
-    // 6 Heavy Bus Wheels (Front + Dual Rear)
     [
       [-14.5, -22],
       [10.5, -22],
@@ -683,12 +663,10 @@
       c.fillRect(wx + 0.6, wy + 1 + treadY, 2.8, 1.4);
     });
 
-    // Shadow
     c.fillStyle = 'rgba(0, 0, 0, 0.48)';
     roundRect(c, -11.5, -31, 25, 64, 6);
     c.fill();
 
-    // Bus Body (Express White & Saffron/Blue Touring Livery)
     c.fillStyle = '#f8fafc';
     roundRect(c, -12.5, -32, 25, 64, 6);
     c.fill();
@@ -696,24 +674,20 @@
     c.strokeStyle = '#334155';
     c.stroke();
 
-    // Side Accent Stripes
     c.fillStyle = '#f97316';
     c.fillRect(-12, -22, 2.5, 48);
     c.fillRect(9.5, -22, 2.5, 48);
 
-    // Wide Panoramic Front Windshield
     c.fillStyle = '#0f172a';
     roundRect(c, -10.5, -29.5, 21, 7.5, 2.5);
     c.fill();
 
-    // Roof AC Units & Emergency Hatch
     c.fillStyle = '#cbd5e1';
     roundRect(c, -7, -14, 14, 13, 2.5);
     c.fill();
     roundRect(c, -7, 6, 14, 13, 2.5);
     c.fill();
 
-    // Rear Glass & Taillights
     c.fillStyle = '#0f172a';
     roundRect(c, -9.5, 26, 19, 3.5, 1.5);
     c.fill();
@@ -727,7 +701,6 @@
     c.fillRect(5.5, 30, 5, 2);
   }
 
-  // Realistic Top-Down Vande Bharat / Express Train
   function drawTrainSprite(c, phase) {
     const grad = c.createLinearGradient(0, -36, 0, -72);
     grad.addColorStop(0, 'rgba(224, 242, 254, 0.5)');
@@ -771,12 +744,10 @@
     c.stroke();
   }
 
-  // High-Detail Sports Bike with Rider Jacket, Arms, Helmet, Headlight Beam & Spinning Tires
   function drawBikeSprite(c, phase, isMoving) {
     const lean = isMoving ? Math.sin(phase * 6) * 0.04 : 0;
     c.rotate(lean);
 
-    // Bright Headlight Cone
     const beamGrad = c.createLinearGradient(0, -21, 0, -54);
     beamGrad.addColorStop(0, 'rgba(254, 249, 195, 0.55)');
     beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
@@ -789,12 +760,10 @@
     c.closePath();
     c.fill();
 
-    // Ground Shadow
     c.fillStyle = 'rgba(0, 0, 0, 0.42)';
     roundRect(c, -6, -18, 14, 38, 6);
     c.fill();
 
-    // Front & Rear Wide Sport Tires with Spinning Treads
     const treadY = (phase * 16) % 7;
     c.fillStyle = '#090d16';
     roundRect(c, -3.4, -21, 6.8, 11, 2.5);
@@ -806,7 +775,6 @@
     c.fillRect(-2.4, -20 + treadY, 4.8, 1.6);
     c.fillRect(-2.4, 11 + treadY, 4.8, 1.6);
 
-    // Front Forks & Wide Handlebar + Mirrors
     c.strokeStyle = '#cbd5e1';
     c.lineWidth = 3;
     c.beginPath();
@@ -814,7 +782,6 @@
     c.lineTo(12, -9);
     c.stroke();
 
-    // Sport Fairing & Fuel Tank
     c.fillStyle = '#f97316';
     roundRect(c, -6, -13, 12, 24, 5);
     c.fill();
@@ -822,12 +789,10 @@
     c.lineWidth = 1.2;
     c.stroke();
 
-    // Rider Shoulders / Riding Jacket
     c.fillStyle = '#1e293b';
     roundRect(c, -9.5, -4, 19, 11, 5);
     c.fill();
 
-    // Rider Arms gripping handlebars
     c.strokeStyle = '#334155';
     c.lineWidth = 3.2;
     c.beginPath();
@@ -837,7 +802,6 @@
     c.lineTo(10.5, -9);
     c.stroke();
 
-    // Glossy Rider Helmet with Visor
     c.beginPath();
     c.arc(0, 0, 6.2, 0, Math.PI * 2);
     c.fillStyle = '#ffffff';
@@ -846,26 +810,22 @@
     c.lineWidth = 1.5;
     c.stroke();
 
-    // Helmet Tinted Visor
     c.beginPath();
     c.arc(0, -1.5, 5, Math.PI * 1.15, Math.PI * 1.85);
     c.strokeStyle = '#0284c7';
     c.lineWidth = 2.5;
     c.stroke();
 
-    // Red Tail Light
     c.fillStyle = '#ef4444';
     c.fillRect(-2.5, 19.5, 5, 2);
   }
 
-  // Realistic Flying Jet Plane with Altitude Scale & Ground Shadow Offset
   function drawPlaneSprite(c, altitude) {
     const scale = 1 + altitude * 0.42;
     const shadowOffsetX = 18 + altitude * 48;
     const shadowOffsetY = 18 + altitude * 48;
     const shadowAlpha = Math.max(0.14, 0.36 - altitude * 0.18);
 
-    // 1. Distant Ground Shadow (gives real 3D flying height illusion!)
     c.save();
     c.translate(shadowOffsetX, shadowOffsetY);
     c.scale(0.85, 0.85);
@@ -881,11 +841,9 @@
     c.fill();
     c.restore();
 
-    // 2. Aircraft Body scaled by altitude
     c.save();
     c.scale(scale, scale);
 
-    // Swept Wings
     c.fillStyle = '#e2e8f0';
     c.beginPath();
     c.moveTo(0, -11);
@@ -900,14 +858,12 @@
     c.lineWidth = 1;
     c.stroke();
 
-    // Twin Jet Engines under wings
     c.fillStyle = '#475569';
     roundRect(c, -14, -2, 4, 8, 1.5);
     c.fill();
     roundRect(c, 10, -2, 4, 8, 1.5);
     c.fill();
 
-    // Tail Stabilizer
     c.fillStyle = '#cbd5e1';
     c.beginPath();
     c.moveTo(0, 15);
@@ -917,7 +873,6 @@
     c.closePath();
     c.fill();
 
-    // Fuselage
     c.fillStyle = '#ffffff';
     roundRect(c, -4, -26, 8, 50, 4);
     c.fill();
@@ -925,12 +880,10 @@
     c.lineWidth = 1;
     c.stroke();
 
-    // Cockpit Windshield
     c.fillStyle = '#0284c7';
     roundRect(c, -2.4, -22, 4.8, 4.5, 1.8);
     c.fill();
 
-    // Wingtip Navigation Lights (Red Left, Green Right)
     c.fillStyle = '#ef4444';
     c.beginPath();
     c.arc(-29.5, 8.5, 1.5, 0, Math.PI * 2);
