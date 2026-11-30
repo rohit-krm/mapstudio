@@ -16,9 +16,9 @@
     <div class="setup-card">
       <header class="setup-header">
         <div>
-          <span class="badge-pill">3D Route Studio</span>
+          <span class="badge-pill">3D Route Studio • 60FPS MP4</span>
           <h1>MapStudio Video Creator</h1>
-          <p>Google Maps लिंक या शहर चुनें, स्टॉप्स जोड़ें और HD वीडियो एक्सपोर्ट करें</p>
+          <p>Google Maps लिंक या शहर चुनें, AI से स्टॉप्स जनरेट करें और 60fps MP4 वीडियो एक्सपोर्ट करें</p>
         </div>
         <button type="button" id="btn-reset-all" class="btn-ghost-sm" title="Reset settings">Reset</button>
       </header>
@@ -56,29 +56,13 @@
         <div id="distance-result" class="distance-badge">कुल दूरी: -- km</div>
       </div>
 
-      <!-- Intermediate Stops Manager -->
-      <section class="stops-section">
-        <div class="section-row">
-          <div>
-            <h3>रास्ते के स्टॉप्स (Optional Stops)</h3>
-            <p class="sub-hint">हर स्टॉप पर गाड़ी अपने आप धीमी होगी और सड़क किनारे झंडा + ग्रीन टिक लगेगा</p>
-          </div>
-          <div class="stops-actions">
-            <button type="button" id="btn-paste-stops" class="btn-paste-sm" title="Copy a table of Stop Name & Distance (km) and click here">
-              📋 Paste Table
-            </button>
-            <button type="button" id="btn-add-stop" class="btn-outline-sm">+ Add Stop</button>
-          </div>
-        </div>
-        <div id="stops-container" class="stops-list"></div>
-      </section>
-
-      <!-- Transport, Aspect Ratio & Earth Zoom -->
+      <!-- Transport & Aspect Ratio -->
       <section class="controls-grid">
         <div class="control-group">
           <label>Transport Mode</label>
           <div class="segmented-group" id="mode-selector">
             <button type="button" data-mode="car" class="seg-btn active">🚗 Car</button>
+            <button type="button" data-mode="bus" class="seg-btn">🚌 Bus</button>
             <button type="button" data-mode="train" class="seg-btn">🚆 Train</button>
             <button type="button" data-mode="bike" class="seg-btn">🏍️ Bike</button>
             <button type="button" data-mode="flight" class="seg-btn">✈️ Flight</button>
@@ -93,6 +77,32 @@
             <button type="button" data-ratio="1:1" class="seg-btn">1:1 Square</button>
           </div>
         </div>
+      </section>
+
+      <!-- Intermediate Stops Manager (Auto-hidden in Flight mode) -->
+      <section id="stops-section" class="stops-section">
+        <div class="section-row">
+          <div>
+            <h3>रास्ते के स्टॉप्स (AI / Manual Stops)</h3>
+            <p class="sub-hint" id="stops-mode-hint">Train के लिए मुख्य स्टेशन और Road के लिए मुख्य कस्बे (1 शब्द हिंदी + km)</p>
+          </div>
+          <div class="stops-actions">
+            <div class="ai-stop-box">
+              <select id="ai-max-stops" title="Max AI Stops">
+                <option value="3">Max 3</option>
+                <option value="5" selected>Max 5</option>
+                <option value="7">Max 7</option>
+                <option value="10">Max 10</option>
+              </select>
+              <button type="button" id="btn-ai-stops" class="btn-ai-sm">✨ AI Generate</button>
+            </div>
+            <button type="button" id="btn-paste-stops" class="btn-paste-sm" title="Copy a table of Stop Name & Distance (km) and click here">
+              📋 Paste
+            </button>
+            <button type="button" id="btn-add-stop" class="btn-outline-sm">+ Add</button>
+          </div>
+        </div>
+        <div id="stops-container" class="stops-list"></div>
       </section>
 
       <!-- Speed, Camera & Colors -->
@@ -149,7 +159,7 @@
     <div class="studio-topbar">
       <button type="button" id="btn-back-setup" class="btn-glass">← Edit Route</button>
       <div class="studio-title-chip" id="studio-route-heading">मुंगराबादशाहपुर → जौनपुर</div>
-      <button type="button" id="btn-export-video" class="btn-export">⬇ Export HD Video</button>
+      <button type="button" id="btn-export-video" class="btn-export">⬇ Export 60fps MP4</button>
     </div>
 
     <div class="canvas-stage-area">
@@ -177,7 +187,7 @@
 
         <!-- Export Recording Indicator -->
         <div id="recording-pill" class="recording-pill hidden">
-          <span class="rec-dot"></span> Recording HD Video... <span id="rec-percent">0%</span>
+          <span class="rec-dot"></span> Recording 60fps Video... <span id="rec-percent">0%</span>
         </div>
       </div>
     </div>
@@ -218,7 +228,7 @@
     </div>
   </section>
 
-  <!-- Manual Paste Fallback Modal (if browser blocks clipboard permission) -->
+  <!-- Manual Paste Fallback Modal -->
   <div id="paste-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <h3>Paste Stops Table</h3>
