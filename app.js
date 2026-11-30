@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = 'mapstudio_pro_state_v1';
+  const STORAGE_KEY = 'mapstudio_pro_state_v2';
 
   const defaultState = {
     start: {
@@ -22,15 +22,14 @@
     tilt: 48,
     earthZoomIn: true,
     earthZoomOut: false,
-    pathColor: '#00e5ff',
-    borderColor: '#0a192f',
+    pathColor: '#22c55e',   // Covered road green color
+    borderColor: '#1e293b', // Asphalt road base color
     totalDistanceKm: 0,
     routeCoords: []
   };
 
   let appState = loadSavedState();
 
-  // DOM References
   const els = {
     setupScreen: document.getElementById('setup-screen'),
     studioScreen: document.getElementById('studio-screen'),
@@ -44,8 +43,13 @@
     endStatus: document.getElementById('end-coords-status'),
     btnCalcDistance: document.getElementById('btn-calc-distance'),
     distanceResult: document.getElementById('distance-result'),
+    btnPasteStops: document.getElementById('btn-paste-stops'),
     btnAddStop: document.getElementById('btn-add-stop'),
     stopsContainer: document.getElementById('stops-container'),
+    pasteModal: document.getElementById('paste-modal'),
+    pasteTextarea: document.getElementById('paste-textarea'),
+    btnCancelPaste: document.getElementById('btn-cancel-paste'),
+    btnApplyPaste: document.getElementById('btn-apply-paste'),
     setupSpeed: document.getElementById('setup-speed'),
     setupSpeedVal: document.getElementById('setup-speed-val'),
     setupZoom: document.getElementById('setup-zoom'),
@@ -104,7 +108,6 @@
     }, duration);
   }
 
-  // Hydrate initial UI from saved state
   function hydrateUI() {
     els.startQuery.value = appState.start.query || '';
     els.startLabel.value = appState.start.label || '';
@@ -141,17 +144,21 @@
     renderStopsList();
   }
 
-  // Parse Google Maps URL or direct coordinates via backend resolver
+  function looksLikeMapLinkOrCoords(text) {
+    return (
+      /^https?:\/\//i.test(text) ||
+      /maps\.app\.goo\.gl|google\.com\/maps|goo\.gl\/maps/i.test(text) ||
+      /^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/.test(text)
+    );
+  }
+
   async function resolveLocationInput(rawText, type) {
     const text = rawText.trim();
     if (!text) return null;
 
-    const isUrl = /^https?:\/\//i.test(text) || /maps\.app\.goo\.gl|google\.com\/maps/i.test(text);
-    const isDirectCoords = /^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/.test(text);
-
-    if (isUrl || isDirectCoords) {
+    if (looksLikeMapLinkOrCoords(text)) {
       const statusEl = type === 'start' ? els.startStatus : els.endStatus;
-      statusEl.textContent = 'Resolving exact coordinates...';
+      statusEl.textContent = 'Resolving exact Google Maps pin...';
       try {
         const res = await fetch('/api/resolve', {
           method: 'POST',
@@ -165,7 +172,7 @@
           appState[type].query = text;
           statusEl.textContent = `Exact Pin: ${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
           saveState();
-          showToast('Exact Google Maps location locked!');
+          showToast('Google Maps exact pin locked!');
           return { lat: data.lat, lng: data.lng };
         } else {
           statusEl.textContent = data.error || 'Could not extract coordinates';
@@ -179,26 +186,48 @@
     return null;
   }
 
-  // Photon / Nominatim Live Place Search
+  // India-Biased Live Autocomplete + Instant Google Maps Link Paste
   function attachAutocomplete(inputEl, listEl, type) {
     let debounceTimer;
+
+    // Instant resolve when user pastes a Google Maps link
+    inputEl.addEventListener('paste', () => {
+      setTimeout(() => {
+        const val = inputEl.value.trim();
+        if (looksLikeMapLinkOrCoords(val)) {
+          listEl.classList.add('hidden');
+          resolveLocationInput(val, type);
+        }
+      }, 30);
+    });
 
     inputEl.addEventListener('input', () => {
       const val = inputEl.value.trim();
       appState[type].query = val;
       clearTimeout(debounceTimer);
 
-      if (!val || /^https?:\/\//i.test(val) || /^(-?\d+\.\d+)\s*,/.test(val)) {
+      if (!val) {
         listEl.classList.add('hidden');
+        return;
+      }
+
+      if (looksLikeMapLinkOrCoords(val)) {
+        listEl.classList.add('hidden');
+        resolveLocationInput(val, type);
         return;
       }
 
       debounceTimer = setTimeout(async () => {
         try {
-          const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(val)}&limit=5`;
+          // Bias towards India (lat=25.75, lon=82.68) so local cities/towns appear first
+          const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(val)}&lat=25.75&lon=82.68&limit=6`;
           const res = await fetch(url);
           const data = await res.json();
-          const features = data.features || [];
+          const features = (data.features || []).sort((a, b) => {
+            const aInd = (a.properties?.countrycode || '').toUpperCase() === 'IN' ? 0 : 1;
+            const bInd = (b.properties?.countrycode || '').toUpperCase() === 'IN' ? 0 : 1;
+            return aInd - bInd;
+          });
 
           if (!features.length) {
             listEl.classList.add('hidden');
@@ -209,14 +238,18 @@
           features.forEach((f) => {
             const props = f.properties || {};
             const name = props.name || '';
+            const district = props.county || props.city || '';
             const state = props.state || '';
             const country = props.country || '';
-            const display = [name, state, country].filter(Boolean).join(', ');
+            const display = [name, district !== name ? district : '', state, country]
+              .filter(Boolean)
+              .join(', ');
 
             const div = document.createElement('div');
             div.className = 'suggestion-item';
             div.textContent = display;
-            div.addEventListener('click', () => {
+            div.addEventListener('mousedown', (e) => {
+              e.preventDefault();
               const [lng, lat] = f.geometry.coordinates;
               appState[type].query = display;
               appState[type].lat = lat;
@@ -241,16 +274,18 @@
         } catch {
           listEl.classList.add('hidden');
         }
-      }, 300);
+      }, 220);
     });
 
     inputEl.addEventListener('blur', () => {
-      setTimeout(() => listEl.classList.add('hidden'), 200);
-      resolveLocationInput(inputEl.value, type);
+      setTimeout(() => listEl.classList.add('hidden'), 180);
+      if (looksLikeMapLinkOrCoords(inputEl.value)) {
+        resolveLocationInput(inputEl.value, type);
+      }
     });
   }
 
-  // Stops Management
+  // Stops Management + Clipboard Table Parser
   function renderStopsList() {
     els.stopsContainer.innerHTML = '';
     appState.stops.forEach((stop, idx) => {
@@ -289,6 +324,74 @@
       });
     });
   }
+
+  function parseAndApplyStopsTable(rawText) {
+    if (!rawText || !rawText.trim()) return 0;
+
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const parsed = [];
+    for (const line of lines) {
+      // Skip header rows like "Stop Name | Distance"
+      if (/^(stop|name|place|स्टॉप)/i.test(line) && /(distance|km|दूरी)/i.test(line)) {
+        continue;
+      }
+
+      // Split by tab, pipe, comma, or dash-before-number
+      let parts = line.split(/\t|\|/).map((s) => s.trim()).filter(Boolean);
+      if (parts.length < 2) {
+        const match = line.match(/^(.+?)[\s,\-–—:]+(\d+(?:\.\d+)?)\s*(?:km|किलोमीटर|किमी)?$/i);
+        if (match) {
+          parts = [match[1].trim(), match[2]];
+        }
+      }
+
+      if (parts.length >= 2) {
+        const name = parts[0].replace(/^[\d.)\-•]+\s*/, '').trim();
+        const km = parseFloat(parts[1].replace(/[^\d.]/g, ''));
+        if (name && !Number.isNaN(km)) {
+          parsed.push({ name, kmFromDest: km });
+        }
+      }
+    }
+
+    if (parsed.length > 0) {
+      appState.stops = parsed;
+      renderStopsList();
+      saveState();
+      showToast(`${parsed.length} stops pasted from table!`);
+    } else {
+      showToast('No valid "Stop Name + Distance (km)" rows found');
+    }
+    return parsed.length;
+  }
+
+  els.btnPasteStops.addEventListener('click', async () => {
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (clipText && clipText.trim()) {
+        const count = parseAndApplyStopsTable(clipText);
+        if (count > 0) return;
+      }
+    } catch {
+      // Clipboard API blocked; open clean paste dialog
+    }
+    els.pasteTextarea.value = '';
+    els.pasteModal.classList.remove('hidden');
+    els.pasteTextarea.focus();
+  });
+
+  els.btnCancelPaste.addEventListener('click', () => {
+    els.pasteModal.classList.add('hidden');
+  });
+
+  els.btnApplyPaste.addEventListener('click', () => {
+    parseAndApplyStopsTable(els.pasteTextarea.value);
+    els.pasteModal.classList.add('hidden');
+  });
 
   // Fetch Real Route Geometry (OSRM) or Flight Great Circle
   async function computeRouteAndDistance() {
@@ -336,7 +439,6 @@
       console.warn('OSRM fallback to straight line:', err);
     }
 
-    // Fallback straight interpolation
     const fallbackLine = turf.lineString([startPt, endPt]);
     const distKm = turf.length(fallbackLine, { units: 'kilometers' });
     appState.routeCoords = [startPt, endPt];
@@ -450,13 +552,11 @@
 
     els.studioHeading.textContent = `${startDisplay} → ${endDisplay}`;
 
-    // Apply Aspect Ratio class
     els.videoFrame.className = 'video-frame';
     if (appState.ratio === '9:16') els.videoFrame.classList.add('ratio-9-16');
     else if (appState.ratio === '16:9') els.videoFrame.classList.add('ratio-16-9');
     else els.videoFrame.classList.add('ratio-1-1');
 
-    // Sync live controls
     els.liveSpeed.value = appState.maxSpeed;
     els.liveSpeedVal.textContent = appState.maxSpeed;
     els.liveZoom.value = appState.routeZoom;
@@ -480,7 +580,6 @@
     els.setupScreen.classList.remove('hidden');
   });
 
-  // Studio Live Controls
   els.btnPlayPause.addEventListener('click', () => {
     if (!window.MapEngine) return;
     const isPlaying = window.MapEngine.togglePlay();
