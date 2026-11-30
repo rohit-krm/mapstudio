@@ -6,7 +6,7 @@
   <title>MapStudio Pro — 3D Route & Travel Video Generator</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
 </head>
@@ -56,8 +56,8 @@
         <div id="distance-result" class="distance-badge">कुल दूरी: -- km</div>
       </div>
 
-      <!-- Transport & Aspect Ratio -->
-      <section class="controls-grid">
+      <!-- Transport, Aspect Ratio & Theme -->
+      <section class="controls-grid three-mixed">
         <div class="control-group">
           <label>Transport Mode</label>
           <div class="segmented-group" id="mode-selector">
@@ -72,9 +72,17 @@
         <div class="control-group">
           <label>Video Format</label>
           <div class="segmented-group" id="ratio-selector">
-            <button type="button" data-ratio="9:16" class="seg-btn active">9:16 Reels</button>
-            <button type="button" data-ratio="16:9" class="seg-btn">16:9 YouTube</button>
-            <button type="button" data-ratio="1:1" class="seg-btn">1:1 Square</button>
+            <button type="button" data-ratio="9:16" class="seg-btn active">9:16</button>
+            <button type="button" data-ratio="16:9" class="seg-btn">16:9</button>
+            <button type="button" data-ratio="1:1" class="seg-btn">1:1</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label>Map Theme</label>
+          <div class="segmented-group" id="theme-selector">
+            <button type="button" data-theme="day" class="seg-btn active">☀️ Day</button>
+            <button type="button" data-theme="night" class="seg-btn">🌙 Night</button>
           </div>
         </div>
       </section>
@@ -88,11 +96,11 @@
           </div>
           <div class="stops-actions">
             <div class="ai-stop-box">
-              <select id="ai-max-stops" title="Max AI Stops">
-                <option value="3">Max 3</option>
-                <option value="5" selected>Max 5</option>
-                <option value="7">Max 7</option>
-                <option value="10">Max 10</option>
+              <select id="ai-max-stops" title="Exact AI Stops">
+                <option value="3">3 Stops</option>
+                <option value="5" selected>5 Stops</option>
+                <option value="7">7 Stops</option>
+                <option value="10">10 Stops</option>
               </select>
               <button type="button" id="btn-ai-stops" class="btn-ai-sm">✨ AI Generate</button>
             </div>
@@ -102,19 +110,43 @@
             <button type="button" id="btn-add-stop" class="btn-outline-sm">+ Add</button>
           </div>
         </div>
+
+        <!-- Stop Behavior: Slow Crawl vs Brief Halt with Seconds -->
+        <div class="stop-behavior-bar">
+          <span class="behavior-title">At Each Stop:</span>
+          <div class="segmented-group compact-seg" id="stop-behavior-selector">
+            <button type="button" data-behavior="slow" class="seg-btn active">🐢 Slow Crawl</button>
+            <button type="button" data-behavior="halt" class="seg-btn">🛑 Brief Halt</button>
+          </div>
+          <div id="halt-seconds-wrap" class="halt-sec-box hidden">
+            <label for="halt-seconds">Stop Time:</label>
+            <input type="number" id="halt-seconds" min="0.5" max="5" step="0.5" value="1.5" />
+            <span>sec</span>
+          </div>
+        </div>
+
         <div id="stops-container" class="stops-list"></div>
+      </section>
+
+      <!-- Optional Draggable Video Title -->
+      <section class="title-option-box">
+        <label class="checkbox-pill">
+          <input type="checkbox" id="toggle-video-title" />
+          <span>🏷️ Add Draggable Title Overlay (Optional)</span>
+        </label>
+        <input type="text" id="video-title-text" class="label-input hidden" placeholder="वीडियो टाइटल लिखें (स्टूडियो में इसे ड्रैग करके कहीं भी रख सकेंगे)..." />
       </section>
 
       <!-- Speed, Camera & Colors -->
       <section class="controls-grid three-col">
         <div class="control-group">
           <label for="setup-speed">Max Speed: <strong id="setup-speed-val">60 km/h</strong></label>
-          <input type="range" id="setup-speed" min="15" max="180" step="5" value="60" />
+          <input type="range" id="setup-speed" min="5" max="180" step="5" value="60" />
         </div>
 
         <div class="control-group">
-          <label for="setup-zoom">Route Zoom: <strong id="setup-zoom-val">13.5x</strong></label>
-          <input type="range" id="setup-zoom" min="9" max="16.5" step="0.5" value="13.5" />
+          <label for="setup-zoom">Route Zoom: <strong id="setup-zoom-val">14.0x</strong></label>
+          <input type="range" id="setup-zoom" min="9" max="18" step="0.5" value="14" />
         </div>
 
         <div class="control-group">
@@ -167,27 +199,31 @@
         <div id="map-container"></div>
         <canvas id="overlay-canvas"></canvas>
 
-        <!-- Transparent Telemetry HUD -->
+        <!-- Clean Integer Speedometer + Mini Progress Bar HUD -->
         <div id="telemetry-hud" class="telemetry-hud">
-          <div class="hud-metric">
-            <span class="hud-label">SPEED</span>
-            <span class="hud-value" id="hud-speed">0 km/h</span>
+          <div class="hud-top-row">
+            <div class="hud-speed-pill">
+              <span class="hud-speed-num" id="hud-speed">0</span>
+              <span class="hud-speed-unit">km/h</span>
+            </div>
+            <div class="hud-dist-pill">
+              <span id="hud-covered">0</span> / <span id="hud-total">0</span> km
+            </div>
           </div>
-          <div class="hud-divider"></div>
-          <div class="hud-metric">
-            <span class="hud-label">COVERED</span>
-            <span class="hud-value" id="hud-covered">0.0 km</span>
+          <div class="hud-progress-track">
+            <div id="hud-progress-fill" class="hud-progress-fill"></div>
+            <div id="hud-progress-dot" class="hud-progress-dot"></div>
           </div>
-          <div class="hud-divider"></div>
-          <div class="hud-metric">
-            <span class="hud-label">LEFT</span>
-            <span class="hud-value" id="hud-remaining">0.0 km</span>
-          </div>
+        </div>
+
+        <!-- Optional Draggable Title Badge -->
+        <div id="draggable-title-badge" class="draggable-title hidden" title="Drag to move anywhere on video">
+          <span id="draggable-title-content"></span>
         </div>
 
         <!-- Export Recording Indicator -->
         <div id="recording-pill" class="recording-pill hidden">
-          <span class="rec-dot"></span> Recording 60fps Video... <span id="rec-percent">0%</span>
+          <span class="rec-dot"></span> Recording 60fps... <span id="rec-percent">0%</span>
         </div>
       </div>
     </div>
@@ -201,15 +237,16 @@
       </div>
 
       <div class="live-adjust-row">
+        <button type="button" id="btn-live-theme" class="btn-theme-toggle" title="Switch Day/Night">🌙 Night</button>
         <label class="mini-slider">
           <span>Max km/h</span>
-          <input type="range" id="live-speed" min="15" max="180" step="5" value="60" />
+          <input type="range" id="live-speed" min="5" max="180" step="5" value="60" />
           <strong id="live-speed-val">60</strong>
         </label>
         <label class="mini-slider">
           <span>Zoom</span>
-          <input type="range" id="live-zoom" min="9" max="16.5" step="0.5" value="13.5" />
-          <strong id="live-zoom-val">13.5</strong>
+          <input type="range" id="live-zoom" min="9" max="18" step="0.5" value="14" />
+          <strong id="live-zoom-val">14</strong>
         </label>
         <label class="mini-slider">
           <span>3D Tilt</span>
