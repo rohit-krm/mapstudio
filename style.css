@@ -41,7 +41,7 @@ body {
 
 .setup-card {
   width: 100%;
-  max-width: 760px;
+  max-width: 780px;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 20px;
@@ -130,8 +130,8 @@ body {
 
 input[type="text"],
 input[type="number"],
-textarea {
-  width: 100%;
+textarea,
+select {
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);
   color: var(--text-main);
@@ -143,9 +143,16 @@ textarea {
   transition: border-color 0.2s;
 }
 
+input[type="text"],
+input[type="number"],
+textarea {
+  width: 100%;
+}
+
 input[type="text"]:focus,
 input[type="number"]:focus,
-textarea:focus {
+textarea:focus,
+select:focus {
   border-color: var(--accent);
 }
 
@@ -218,12 +225,71 @@ textarea:focus {
   color: var(--accent);
 }
 
+/* Controls Grid */
+.controls-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.controls-grid.three-col {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+@media (max-width: 720px) {
+  .controls-grid,
+  .controls-grid.three-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.control-group label {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.segmented-group {
+  display: flex;
+  background: var(--bg-input);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  gap: 3px;
+}
+
+.seg-btn {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 8px 4px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+
+.seg-btn.active {
+  background: var(--accent);
+  color: #041019;
+}
+
 /* Stops Section */
 .stops-section {
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
   padding: 14px;
   margin-bottom: 16px;
+  background: rgba(255, 255, 255, 0.015);
 }
 
 .section-row {
@@ -248,16 +314,63 @@ textarea:focus {
 .stops-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ai-stop-box {
+  display: flex;
+  align-items: center;
+  background: rgba(168, 85, 247, 0.12);
+  border: 1px solid rgba(168, 85, 247, 0.4);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 4px;
+}
+
+.ai-stop-box select {
+  background: transparent;
+  border: none;
+  padding: 5px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e9d5ff;
+  cursor: pointer;
+}
+
+.ai-stop-box select option {
+  background: #1e293b;
+  color: #fff;
+}
+
+.btn-ai-sm {
+  background: linear-gradient(135deg, #a855f7, #6366f1);
+  color: #ffffff;
+  border: none;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-ai-sm:hover {
+  filter: brightness(1.1);
+}
+
+.btn-ai-sm:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .btn-paste-sm {
   background: rgba(34, 197, 94, 0.14);
   color: #4ade80;
   border: 1px solid rgba(34, 197, 94, 0.35);
-  padding: 7px 11px;
+  padding: 7px 10px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -271,9 +384,9 @@ textarea:focus {
   background: rgba(0, 229, 255, 0.12);
   color: var(--accent);
   border: 1px solid rgba(0, 229, 255, 0.35);
-  padding: 7px 12px;
+  padding: 7px 10px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -305,63 +418,6 @@ textarea:focus {
   border-radius: 8px;
   cursor: pointer;
   font-weight: 700;
-}
-
-/* Controls Grid */
-.controls-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
-.controls-grid.three-col {
-  grid-template-columns: repeat(3, 1fr);
-}
-
-@media (max-width: 680px) {
-  .controls-grid,
-  .controls-grid.three-col {
-    grid-template-columns: 1fr;
-  }
-}
-
-.control-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.control-group label {
-  font-size: 12px;
-  color: #cbd5e1;
-}
-
-.segmented-group {
-  display: flex;
-  background: var(--bg-input);
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  gap: 4px;
-}
-
-.seg-btn {
-  flex: 1;
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  padding: 8px 6px;
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.seg-btn.active {
-  background: var(--accent);
-  color: #041019;
 }
 
 input[type="range"] {
