@@ -35,11 +35,21 @@
 
     await document.fonts.ready;
 
+    // Force map repaint and wait for current tiles before capturing frame 0
+    map.triggerRepaint();
+    await new Promise((resolve) => {
+      if (map.loaded()) {
+        requestAnimationFrame(resolve);
+      } else {
+        map.once('idle', resolve);
+      }
+    });
+
     const mapCanvas = map.getCanvas();
     const compositeCanvas = document.createElement('canvas');
     compositeCanvas.width = mapCanvas.width;
     compositeCanvas.height = mapCanvas.height;
-    const compCtx = compositeCanvas.getContext('2d');
+    const compCtx = compositeCanvas.getContext('2d', { alpha: false });
 
     const stream = compositeCanvas.captureStream(60);
     const format = getSupportedExportFormat();
@@ -59,18 +69,18 @@
     function drawCompositeFrame() {
       const w = compositeCanvas.width;
       const h = compositeCanvas.height;
-      compCtx.clearRect(0, 0, w, h);
 
-      // 1. Base 3D Map + Route
+      // Solid base fill so exported video never has transparent/corrupt frames
+      compCtx.fillStyle = appState.theme === 'night' ? '#060c18' : '#0f1c14';
+      compCtx.fillRect(0, 0, w, h);
+
+      // 1. Base 3D Map + Route (Day or Night)
       compCtx.drawImage(mapCanvas, 0, 0, w, h);
 
       // 2. Vehicle, Flags & Hindi Labels
       compCtx.drawImage(overlayCanvas, 0, 0, w, h);
 
-      // 3. Optional Draggable Title Overlay (burned in at user's exact dragged position)
-      drawDraggableTitleOnExport(compCtx, w, h, appState);
-
-      // 4. Burn-in Integer Speedometer + Mini Progress Bar HUD
+      // 3. Burn-in Integer Speedometer + Mini Progress Bar HUD
       drawHudOnExport(compCtx, w, h);
 
       const scrubVal = Number(document.getElementById('timeline-scrubber').value) || 0;
@@ -109,40 +119,8 @@
         if (recorder.state !== 'inactive') {
           recorder.stop();
         }
-      }, 400);
+      }, 450);
     });
-  }
-
-  function drawDraggableTitleOnExport(c, canvasW, canvasH, appState) {
-    if (!appState.titleEnabled || !appState.titleText || !appState.titleText.trim()) return;
-
-    const text = appState.titleText.trim();
-    const scale = Math.max(1, canvasW / 380);
-    const cx = (appState.titlePos.xPct / 100) * canvasW;
-    const cy = (appState.titlePos.yPct / 100) * canvasH;
-
-    c.save();
-    c.font = `800 ${14 * scale}px "Noto Sans Devanagari", "Inter", sans-serif`;
-    const textW = c.measureText(text).width;
-    const boxW = textW + 28 * scale;
-    const boxH = 34 * scale;
-    const x = cx - boxW / 2;
-    const y = cy - boxH / 2;
-
-    c.fillStyle = 'rgba(9, 13, 22, 0.84)';
-    c.beginPath();
-    c.roundRect(x, y, boxW, boxH, 10 * scale);
-    c.fill();
-
-    c.strokeStyle = 'rgba(0, 229, 255, 0.6)';
-    c.lineWidth = 1.5 * scale;
-    c.stroke();
-
-    c.fillStyle = '#ffffff';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText(text, cx, cy + 1 * scale);
-    c.restore();
   }
 
   function drawHudOnExport(c, canvasW, canvasH) {
