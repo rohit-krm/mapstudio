@@ -1,5 +1,6 @@
 (function () {
   const STORAGE_KEY = 'mapstudio_pro_state_v3';
+  const searchCache = new Map();
 
   const defaultState = {
     start: {
@@ -203,8 +204,55 @@
     return null;
   }
 
+  function renderSuggestionItems(features, inputEl, listEl, type) {
+    if (!features || !features.length) {
+      listEl.classList.add('hidden');
+      return;
+    }
+
+    listEl.innerHTML = '';
+    features.forEach((f) => {
+      const props = f.properties || {};
+      const name = props.name || '';
+      const district = props.county || props.city || '';
+      const state = props.state || '';
+      const country = props.country || '';
+      const display = [name, district !== name ? district : '', state, country]
+        .filter(Boolean)
+        .join(', ');
+
+      const div = document.createElement('div');
+      div.className = 'suggestion-item';
+      div.textContent = display;
+      div.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const [lng, lat] = f.geometry.coordinates;
+        appState[type].query = display;
+        appState[type].lat = lat;
+        appState[type].lng = lng;
+        inputEl.value = display;
+
+        const labelEl = type === 'start' ? els.startLabel : els.endLabel;
+        if (!labelEl.value.trim()) {
+          labelEl.value = name;
+          appState[type].label = name;
+        }
+
+        const statusEl = type === 'start' ? els.startStatus : els.endStatus;
+        statusEl.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+        listEl.classList.add('hidden');
+        saveState();
+      });
+      listEl.appendChild(div);
+    });
+
+    listEl.classList.remove('hidden');
+  }
+
+  // Ultra-fast 90ms Autocomplete with AbortController & Cache
   function attachAutocomplete(inputEl, listEl, type) {
     let debounceTimer;
+    let activeController = null;
 
     inputEl.addEventListener('paste', () => {
       setTimeout(() => {
@@ -213,7 +261,7 @@
           listEl.classList.add('hidden');
           resolveLocationInput(val, type);
         }
-      }, 30);
+      }, 20);
     });
 
     inputEl.addEventListener('input', () => {
@@ -221,7 +269,7 @@
       appState[type].query = val;
       clearTimeout(debounceTimer);
 
-      if (!val) {
+      if (!val || val.length < 2) {
         listEl.classList.add('hidden');
         return;
       }
@@ -232,10 +280,19 @@
         return;
       }
 
+      const cacheKey = val.toLowerCase();
+      if (searchCache.has(cacheKey)) {
+        renderSuggestionItems(searchCache.get(cacheKey), inputEl, listEl, type);
+        return;
+      }
+
       debounceTimer = setTimeout(async () => {
+        if (activeController) activeController.abort();
+        activeController = new AbortController();
+
         try {
           const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(val)}&lat=25.75&lon=82.68&limit=6`;
-          const res = await fetch(url);
+          const res = await fetch(url, { signal: activeController.signal });
           const data = await res.json();
           const features = (data.features || []).sort((a, b) => {
             const aInd = (a.properties?.countrycode || '').toUpperCase() === 'IN' ? 0 : 1;
@@ -243,52 +300,14 @@
             return aInd - bInd;
           });
 
-          if (!features.length) {
+          searchCache.set(cacheKey, features);
+          renderSuggestionItems(features, inputEl, listEl, type);
+        } catch (err) {
+          if (err.name !== 'AbortError') {
             listEl.classList.add('hidden');
-            return;
           }
-
-          listEl.innerHTML = '';
-          features.forEach((f) => {
-            const props = f.properties || {};
-            const name = props.name || '';
-            const district = props.county || props.city || '';
-            const state = props.state || '';
-            const country = props.country || '';
-            const display = [name, district !== name ? district : '', state, country]
-              .filter(Boolean)
-              .join(', ');
-
-            const div = document.createElement('div');
-            div.className = 'suggestion-item';
-            div.textContent = display;
-            div.addEventListener('mousedown', (e) => {
-              e.preventDefault();
-              const [lng, lat] = f.geometry.coordinates;
-              appState[type].query = display;
-              appState[type].lat = lat;
-              appState[type].lng = lng;
-              inputEl.value = display;
-
-              const labelEl = type === 'start' ? els.startLabel : els.endLabel;
-              if (!labelEl.value.trim()) {
-                labelEl.value = name;
-                appState[type].label = name;
-              }
-
-              const statusEl = type === 'start' ? els.startStatus : els.endStatus;
-              statusEl.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-              listEl.classList.add('hidden');
-              saveState();
-            });
-            listEl.appendChild(div);
-          });
-
-          listEl.classList.remove('hidden');
-        } catch {
-          listEl.classList.add('hidden');
         }
-      }, 220);
+      }, 90);
     });
 
     inputEl.addEventListener('blur', () => {
@@ -404,7 +423,6 @@
     els.pasteModal.classList.add('hidden');
   });
 
-  // Fetch Real Route Geometry (OSRM) or Flight Great Circle
   async function computeRouteAndDistance() {
     if (!appState.start.lat || !appState.start.lng) {
       await resolveLocationInput(els.startQuery.value, 'start');
@@ -458,7 +476,7 @@
     return true;
   }
 
-  // Gemini AI Auto Stops Generator
+  // Gemini AI Auto Stops Generator (with Google Search Grounding & Exact Count)
   els.btnAiStops.addEventListener('click', async () => {
     if (appState.mode === 'flight') return;
 
@@ -471,7 +489,7 @@
 
     els.btnAiStops.disabled = true;
     const origText = els.btnAiStops.textContent;
-    els.btnAiStops.textContent = '⏳ Generating...';
+    els.btnAiStops.textContent = '⏳ Searching Maps...';
 
     try {
       const res = await fetch('/api/gemini-stops', {
@@ -495,12 +513,12 @@
 
       const aiStops = data.stops || [];
       if (!aiStops.length) {
-        showToast('इस छोटे रूट पर कोई प्रमुख स्टॉप नहीं मिला');
+        showToast('इस रूट पर कोई प्रमुख स्टॉप नहीं मिला');
       } else {
         appState.stops = aiStops;
         renderStopsList();
         saveState();
-        showToast(`✨ AI ने ${aiStops.length} हिंदी स्टॉप्स जोड़ दिए हैं!`);
+        showToast(`✨ AI ने पूरे ${aiStops.length} हिंदी स्टॉप्स जोड़ दिए हैं!`);
       }
     } catch (err) {
       showToast(err.message || 'AI error — check GEMINI_API_KEY in Vercel');
@@ -510,7 +528,6 @@
     }
   });
 
-  // Event Bindings
   attachAutocomplete(els.startQuery, els.startSuggestions, 'start');
   attachAutocomplete(els.endQuery, els.endSuggestions, 'end');
 
@@ -597,7 +614,6 @@
     showToast('Settings reset to default');
   });
 
-  // Launch Studio (Step 2)
   els.btnLaunchStudio.addEventListener('click', async () => {
     els.btnLaunchStudio.disabled = true;
     els.btnLaunchStudio.textContent = 'Preparing Route...';
