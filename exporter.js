@@ -1,22 +1,6 @@
 (function () {
   let isExporting = false;
 
-  function getSupportedExportFormat() {
-    const candidates = [
-      { mime: 'video/mp4;codecs=avc1.42E01E', ext: 'mp4' },
-      { mime: 'video/mp4', ext: 'mp4' },
-      { mime: 'video/webm;codecs=vp9', ext: 'webm' },
-      { mime: 'video/webm', ext: 'webm' }
-    ];
-
-    for (const item of candidates) {
-      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(item.mime)) {
-        return item;
-      }
-    }
-    return { mime: 'video/webm', ext: 'webm' };
-  }
-
   async function startExport(appState) {
     if (isExporting || !window.MapEngine) return;
 
@@ -30,12 +14,11 @@
 
     isExporting = true;
     btnExport.disabled = true;
-    btnExport.textContent = 'Recording 60fps...';
+    btnExport.textContent = 'Encoding MP4...';
     recPill.classList.remove('hidden');
 
     await document.fonts.ready;
 
-    // Force map repaint and wait for current tiles before capturing frame 0
     map.triggerRepaint();
     await new Promise((resolve) => {
       if (map.loaded()) {
@@ -46,17 +29,198 @@
     });
 
     const mapCanvas = map.getCanvas();
+    // H.264 requires even width and height
+    const width = mapCanvas.width % 2 === 0 ? mapCanvas.width : mapCanvas.width - 1;
+    const height = mapCanvas.height % 2 === 0 ? mapCanvas.height : mapCanvas.height - 1;
+
     const compositeCanvas = document.createElement('canvas');
-    compositeCanvas.width = mapCanvas.width;
-    compositeCanvas.height = mapCanvas.height;
+    compositeCanvas.width = width;
+    compositeCanvas.height = height;
     const compCtx = compositeCanvas.getContext('2d', { alpha: false });
 
+    const startSlug = (appState.start.displayLabel || 'start').replace(/\s+/g, '-');
+    const endSlug = (appState.end.displayLabel || 'destination').replace(/\s+/g, '-');
+
+    // Use WebCodecs H.264 + Mp4Muxer for WhatsApp-compatible seekable MP4 with proper duration metadata
+    if (typeof VideoEncoder !== 'undefined' && typeof Mp4Muxer !== 'undefined') {
+      try {
+        await exportWithMp4Muxer({
+          appState,
+          mapCanvas,
+          overlayCanvas,
+          compositeCanvas,
+          compCtx,
+          width,
+          height,
+          recPercent,
+          filename: `${startSlug}-to-${endSlug}.mp4`
+        });
+      } catch (err) {
+        console.warn('WebCodecs MP4 failed, falling back to MediaRecorder:', err);
+        await exportWithMediaRecorder({
+          appState,
+          mapCanvas,
+          overlayCanvas,
+          compositeCanvas,
+          compCtx,
+          width,
+          height,
+          recPercent,
+          filenameBase: `${startSlug}-to-${endSlug}`
+        });
+      }
+    } else {
+      await exportWithMediaRecorder({
+        appState,
+        mapCanvas,
+        overlayCanvas,
+        compositeCanvas,
+        compCtx,
+        width,
+        height,
+        recPercent,
+        filenameBase: `${startSlug}-to-${endSlug}`
+      });
+    }
+
+    isExporting = false;
+    btnExport.disabled = false;
+    btnExport.textContent = '⬇ Export 60fps MP4';
+    recPill.classList.add('hidden');
+  }
+
+  function renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight) {
+    compCtx.fillStyle = isNight ? '#060c18' : '#0f1c14';
+    compCtx.fillRect(0, 0, width, height);
+    compCtx.drawImage(mapCanvas, 0, 0, width, height);
+    compCtx.drawImage(overlayCanvas, 0, 0, width, height);
+    drawHudOnExport(compCtx, width, height);
+  }
+
+  async function exportWithMp4Muxer({
+    appState,
+    mapCanvas,
+    overlayCanvas,
+    compositeCanvas,
+    compCtx,
+    width,
+    height,
+    recPercent,
+    filename
+  }) {
+    const fps = 60;
+    const isNight = appState.theme === 'night';
+
+    const muxer = new Mp4Muxer.Muxer({
+      target: new Mp4Muxer.ArrayBufferTarget(),
+      video: {
+        codec: 'avc',
+        width,
+        height
+      },
+      fastStart: 'in-memory' // Writes proper moov atom at file start so WhatsApp & players track duration!
+    });
+
+    const encoder = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: (e) => console.error('VideoEncoder error:', e)
+    });
+
+    // Baseline/Main H.264 Level 4.1 (universally supported by WhatsApp, Android, iOS & Windows)
+    const codecCandidates = ['avc1.420028', 'avc1.42001f', 'avc1.4d0028'];
+    let selectedCodec = 'avc1.42001f';
+    for (const c of codecCandidates) {
+      const support = await VideoEncoder.isConfigSupported({
+        codec: c,
+        width,
+        height,
+        bitrate: 10_000_000,
+        framerate: fps
+      });
+      if (support.supported) {
+        selectedCodec = c;
+        break;
+      }
+    }
+
+    encoder.configure({
+      codec: selectedCodec,
+      width,
+      height,
+      bitrate: 10_000_000,
+      framerate: fps,
+      avc: { format: 'avc' }
+    });
+
+    let finished = false;
+    let frameIndex = 0;
+    const startTimePerf = performance.now();
+
+    await new Promise((resolve) => {
+      function captureStep() {
+        if (!finished) {
+          renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
+
+          const elapsedUs = Math.round((performance.now() - startTimePerf) * 1000);
+          const timestampUs = Math.max(frameIndex * Math.round(1_000_000 / fps), elapsedUs);
+          const durationUs = Math.round(1_000_000 / fps);
+
+          if (encoder.encodeQueueSize <= 6) {
+            const frame = new VideoFrame(compositeCanvas, {
+              timestamp: timestampUs,
+              duration: durationUs
+            });
+            encoder.encode(frame, { keyFrame: frameIndex % 60 === 0 });
+            frame.close();
+            frameIndex++;
+          }
+
+          const scrubVal = Number(document.getElementById('timeline-scrubber').value) || 0;
+          recPercent.textContent = `${Math.round(scrubVal / 10)}%`;
+
+          requestAnimationFrame(captureStep);
+        } else {
+          resolve();
+        }
+      }
+
+      window.MapEngine.replay(() => {
+        setTimeout(() => {
+          finished = true;
+        }, 350);
+      });
+
+      requestAnimationFrame(captureStep);
+    });
+
+    await encoder.flush();
+    encoder.close();
+    muxer.finalize();
+
+    const { buffer } = muxer.target;
+    const blob = new Blob([buffer], { type: 'video/mp4' });
+    triggerDownload(blob, filename);
+  }
+
+  async function exportWithMediaRecorder({
+    appState,
+    mapCanvas,
+    overlayCanvas,
+    compositeCanvas,
+    compCtx,
+    width,
+    height,
+    recPercent,
+    filenameBase
+  }) {
+    const isNight = appState.theme === 'night';
     const stream = compositeCanvas.captureStream(60);
-    const format = getSupportedExportFormat();
+    const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
+    const ext = mime.includes('mp4') ? 'mp4' : 'webm';
 
     const recorder = new MediaRecorder(stream, {
-      mimeType: format.mime,
-      videoBitsPerSecond: 14_000_000
+      mimeType: mime,
+      videoBitsPerSecond: 12_000_000
     });
 
     const chunks = [];
@@ -64,63 +228,42 @@
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
 
-    let compositeRaf = null;
-
-    function drawCompositeFrame() {
-      const w = compositeCanvas.width;
-      const h = compositeCanvas.height;
-
-      // Solid base fill so exported video never has transparent/corrupt frames
-      compCtx.fillStyle = appState.theme === 'night' ? '#060c18' : '#0f1c14';
-      compCtx.fillRect(0, 0, w, h);
-
-      // 1. Base 3D Map + Route (Day or Night)
-      compCtx.drawImage(mapCanvas, 0, 0, w, h);
-
-      // 2. Vehicle, Flags & Hindi Labels
-      compCtx.drawImage(overlayCanvas, 0, 0, w, h);
-
-      // 3. Burn-in Integer Speedometer + Mini Progress Bar HUD
-      drawHudOnExport(compCtx, w, h);
-
+    let raf = null;
+    function step() {
+      renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
       const scrubVal = Number(document.getElementById('timeline-scrubber').value) || 0;
       recPercent.textContent = `${Math.round(scrubVal / 10)}%`;
-
-      if (isExporting) {
-        compositeRaf = requestAnimationFrame(drawCompositeFrame);
-      }
+      raf = requestAnimationFrame(step);
     }
 
-    recorder.onstop = () => {
-      cancelAnimationFrame(compositeRaf);
-      const blob = new Blob(chunks, { type: format.mime });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const startSlug = (appState.start.displayLabel || 'start').replace(/\s+/g, '-');
-      const endSlug = (appState.end.displayLabel || 'destination').replace(/\s+/g, '-');
-      a.href = url;
-      a.download = `${startSlug}-to-${endSlug}-60fps.${format.ext}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+    await new Promise((resolve) => {
+      recorder.onstop = () => {
+        cancelAnimationFrame(raf);
+        const blob = new Blob(chunks, { type: mime });
+        triggerDownload(blob, `${filenameBase}.${ext}`);
+        resolve();
+      };
 
-      isExporting = false;
-      btnExport.disabled = false;
-      btnExport.textContent = '⬇ Export 60fps MP4';
-      recPill.classList.add('hidden');
-    };
+      recorder.start(150);
+      step();
 
-    recorder.start(150);
-    drawCompositeFrame();
-
-    window.MapEngine.replay(() => {
-      setTimeout(() => {
-        if (recorder.state !== 'inactive') {
-          recorder.stop();
-        }
-      }, 450);
+      window.MapEngine.replay(() => {
+        setTimeout(() => {
+          if (recorder.state !== 'inactive') recorder.stop();
+        }, 400);
+      });
     });
+  }
+
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function drawHudOnExport(c, canvasW, canvasH) {
@@ -147,7 +290,6 @@
     c.lineWidth = 1.2 * scale;
     c.stroke();
 
-    // Speed (Left)
     c.fillStyle = '#00e5ff';
     c.font = `800 ${18 * scale}px Inter, sans-serif`;
     c.textAlign = 'left';
@@ -161,13 +303,11 @@
     c.font = `700 ${9.5 * scale}px Inter, sans-serif`;
     c.fillText(' KM/H', speedX + numW, rowY);
 
-    // Covered / Total km (Right)
     c.fillStyle = '#22c55e';
     c.font = `800 ${12 * scale}px Inter, sans-serif`;
     c.textAlign = 'right';
     c.fillText(`${covNum} / ${totNum} km`, x + boxW - 12 * scale, rowY);
 
-    // Mini Progress Track
     const trackX = x + 12 * scale;
     const trackY = y + 32 * scale;
     const trackW = boxW - 24 * scale;
@@ -189,7 +329,6 @@
       c.fill();
     }
 
-    // Progress Indicator Dot
     const dotX = trackX + fillW;
     const dotY = trackY + trackH / 2;
     c.beginPath();
