@@ -8,7 +8,6 @@ function decodePlusCode(shortOrFullCode, refLat, refLng) {
   const plusIdx = code.indexOf('+');
   if (plusIdx === -1) return null;
 
-  // Recover full 8+ digit code from short code (e.g. "PFGC+H2") using reference locality coordinates
   if (plusIdx < 8) {
     if (!Number.isFinite(refLat) || !Number.isFinite(refLng)) return null;
     const padLen = 8 - plusIdx;
@@ -35,7 +34,6 @@ function decodePlusCode(shortOrFullCode, refLat, refLng) {
   let finalLat = lat + finalRes / 2;
   let finalLng = lng + finalRes / 2;
 
-  // Snap to nearest valid grid cell around reference locality if short code was recovered
   if (plusIdx < 8 && Number.isFinite(refLat) && Number.isFinite(refLng)) {
     const cellSpan = PAIR_RESOLUTIONS[plusIdx / 2 - 1] || 1.0;
     while (finalLat - refLat > cellSpan / 2) finalLat -= cellSpan;
@@ -67,14 +65,12 @@ async function geocodeLocalityText(localityText) {
   const cleaned = localityText.trim();
   if (!cleaned) return null;
 
-  // Biased near Jaunpur/Eastern UP (25.75, 82.68) so local villages match first
   try {
     const pUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(cleaned)}&lat=25.75&lon=82.68&limit=5`;
     const pRes = await fetch(pUrl);
     const pData = await pRes.json();
     const features = pData.features || [];
     if (features.length > 0) {
-      // Pick closest match to Eastern UP / India if multiple villages share the same name
       features.sort((a, b) => {
         const [lngA, latA] = a.geometry.coordinates;
         const [lngB, latB] = b.geometry.coordinates;
@@ -104,6 +100,69 @@ async function geocodeLocalityText(localityText) {
   return null;
 }
 
+async function resolvePlusCodeAndText(rawText) {
+  const plusMatch = rawText.match(/\b([23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4})\b/i);
+  if (plusMatch) {
+    const plusCode = plusMatch[1].toUpperCase();
+    const localityOnly = rawText.replace(plusMatch[0], '').replace(/^[\s,]+/, '').trim();
+
+    if (plusCode.indexOf('+') >= 8) {
+      const decoded = decodePlusCode(plusCode);
+      if (decoded) return { ...decoded, source: 'full_plus_code' };
+    }
+
+    const refLoc = await geocodeLocalityText(localityOnly || 'Jaunpur, Uttar Pradesh');
+    if (refLoc) {
+      const exactPin = decodePlusCode(plusCode, refLoc.lat, refLoc.lng);
+      if (exactPin) return { ...exactPin, source: 'plus_code' };
+      return { ...refLoc, source: 'locality' };
+    }
+  }
+
+  const textLoc = await geocodeLocalityText(rawText);
+  if (textLoc) return { ...textLoc, source: 'address' };
+  return null;
+}
+
+// Extract exact pin coordinates from URL (prioritizing exact !3d...!4d... pin over viewport @lat,lng)
+function extractCoordsFromUrl(urlStr) {
+  if (!urlStr) return null;
+  const decoded = decodeURIComponent(urlStr);
+
+  // 1. Exact Place Pin (!3dLAT!4dLNG) — most accurate in Google Maps URLs
+  const dataMatch = decoded.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (dataMatch) return { lat: parseFloat(dataMatch[1]), lng: parseFloat(dataMatch[2]) };
+
+  // 2. Query param (?q=LAT,LNG or ?ll=LAT,LNG)
+  const queryMatch = decoded.match(/[?&](?:q|ll|center)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/i);
+  if (queryMatch) return { lat: parseFloat(queryMatch[1]), lng: parseFloat(queryMatch[2]) };
+
+  // 3. Viewport center (@LAT,LNG) in URL
+  const atMatch = decoded.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  if (atMatch) return { lat: parseFloat(atMatch[1]), lng: parseFloat(atMatch[2]) };
+
+  // 4. Plain "LAT, LNG"
+  const plainMatch = decoded.trim().match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
+  if (plainMatch) return { lat: parseFloat(plainMatch[1]), lng: parseFloat(plainMatch[2]) };
+
+  return null;
+}
+
+// Extract exact pin from Google Maps HTML page (ignoring generic India viewport @28.59,78.16)
+function extractCoordsFromHtml(html) {
+  if (!html) return null;
+
+  // 1. Exact !3dLAT!4dLNG embedded in page state
+  const dataMatch = html.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (dataMatch) return { lat: parseFloat(dataMatch[1]), lng: parseFloat(dataMatch[2]) };
+
+  // 2. og:image staticmap preview center=LAT%2CLNG
+  const ogMatch = html.match(/maps\/api\/staticmap\?[^"']*center=(-?\d+\.\d+)(?:%2C|,) (-?\d+\.\d+)/i);
+  if (ogMatch) return { lat: parseFloat(ogMatch[1]), lng: parseFloat(ogMatch[2]) };
+
+  return null;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -120,9 +179,9 @@ export default async function handler(req, res) {
 
     const input = url.trim();
 
-    // 1. Direct "lat, lng"
-    const directCoords = extractCoords(input);
-    if (directCoords) {
+    // 1. Direct coordinates
+    const directCoords = extractCoordsFromUrl(input);
+    if (directCoords && !/^https?:\/\//i.test(input)) {
       return res.status(200).json({ ...directCoords, source: 'coordinates' });
     }
 
@@ -137,11 +196,23 @@ export default async function handler(req, res) {
       });
 
       const finalUrl = response.url || input;
-      let coords = extractCoords(finalUrl);
+      let coords = extractCoordsFromUrl(finalUrl);
 
       if (!coords) {
         const html = await response.text();
-        coords = extractCoords(html);
+        coords = extractCoordsFromHtml(html);
+
+        // If URL had a Plus Code / place query (e.g. ?q=PFGC%2BH2+Damaruwa...)
+        if (!coords) {
+          const decodedUrl = decodeURIComponent(finalUrl);
+          const qParam = decodedUrl.match(/[?&]q=([^&]+)/);
+          if (qParam) {
+            const resolvedFromQuery = await resolvePlusCodeAndText(qParam[1].replace(/\+/g, ' '));
+            if (resolvedFromQuery) {
+              return res.status(200).json(resolvedFromQuery);
+            }
+          }
+        }
       }
 
       if (!coords) {
@@ -150,55 +221,14 @@ export default async function handler(req, res) {
       return res.status(200).json({ ...coords, source: 'maps_url' });
     }
 
-    // 3. Google Plus Code + Locality (e.g. "PFGC+H2 Damaruwa, Uttar Pradesh" or "MHJ4+5CX, Mithepar, Uttar Pradesh 222161")
-    const plusMatch = input.match(/\b([23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4})\b/i);
-    if (plusMatch) {
-      const plusCode = plusMatch[1].toUpperCase();
-      const localityOnly = input.replace(plusMatch[0], '').replace(/^[\s,]+/, '').trim();
-
-      // Full 8+ char Plus Code needs no locality lookup
-      if (plusCode.indexOf('+') >= 8) {
-        const decoded = decodePlusCode(plusCode);
-        if (decoded) return res.status(200).json({ ...decoded, source: 'full_plus_code' });
-      }
-
-      // Short Plus Code: geocode locality first, then snap exact Plus Code pin
-      const refLoc = await geocodeLocalityText(localityOnly || 'Jaunpur, Uttar Pradesh');
-      if (refLoc) {
-        const exactPin = decodePlusCode(plusCode, refLoc.lat, refLoc.lng);
-        if (exactPin) {
-          return res.status(200).json({ ...exactPin, source: 'plus_code' });
-        }
-        return res.status(200).json({ ...refLoc, source: 'locality' });
-      }
-    }
-
-    // 4. Plain Text Address (e.g. "Chakshivramgir, Damaruwa, Uttar Pradesh 222131")
-    const textLoc = await geocodeLocalityText(input);
-    if (textLoc) {
-      return res.status(200).json({ ...textLoc, source: 'address' });
+    // 3. Plus Code or Plain Text Address
+    const resolved = await resolvePlusCodeAndText(input);
+    if (resolved) {
+      return res.status(200).json(resolved);
     }
 
     return res.status(404).json({ error: 'Location not found — paste Google Maps Share Link' });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to resolve location', details: err.message });
   }
-}
-
-function extractCoords(text) {
-  if (!text) return null;
-
-  const atMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-  if (atMatch) return { lat: parseFloat(atMatch[1]), lng: parseFloat(atMatch[2]) };
-
-  const dataMatch = text.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
-  if (dataMatch) return { lat: parseFloat(dataMatch[1]), lng: parseFloat(dataMatch[2]) };
-
-  const queryMatch = text.match(/[?&](?:q|ll|center)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/i);
-  if (queryMatch) return { lat: parseFloat(queryMatch[1]), lng: parseFloat(queryMatch[2]) };
-
-  const plainMatch = text.trim().match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
-  if (plainMatch) return { lat: parseFloat(plainMatch[1]), lng: parseFloat(plainMatch[2]) };
-
-  return null;
 }
