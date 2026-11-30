@@ -332,22 +332,133 @@
     }
   }
 
+  // Live Autocomplete + Multi-Source Search inside Map Pin Picker
+  let pickerSuggestionsEl = null;
+  let pickerSearchTimer = null;
+
+  function ensurePickerSuggestionsBox() {
+    if (pickerSuggestionsEl) return pickerSuggestionsEl;
+    const bar = els.pickerSearchInput.parentElement;
+    pickerSuggestionsEl = document.createElement('div');
+    pickerSuggestionsEl.className = 'suggestions-list hidden';
+    bar.appendChild(pickerSuggestionsEl);
+    return pickerSuggestionsEl;
+  }
+
+  async function queryIndianPlaces(queryText) {
+    const results = [];
+    const seen = new Set();
+
+    // 1. Photon (fast prefix autocomplete biased to Eastern UP)
+    try {
+      const pUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(queryText)}&lat=25.75&lon=82.68&limit=6`;
+      const pRes = await fetch(pUrl);
+      const pData = await pRes.json();
+      for (const f of pData.features || []) {
+        const props = f.properties || {};
+        const [lng, lat] = f.geometry.coordinates;
+        const name = props.name || '';
+        const district = props.county || props.city || '';
+        const state = props.state || '';
+        const label = [name, district !== name ? district : '', state].filter(Boolean).join(', ');
+        const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+        if (label && !seen.has(key)) {
+          seen.add(key);
+          results.push({ label, lat, lng, isIndia: (props.countrycode || '').toUpperCase() === 'IN' });
+        }
+      }
+    } catch {}
+
+    // 2. OpenStreetMap Nominatim (great for Indian villages like Mithepar, Damaruwa, Sikrara)
+    try {
+      const nUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=5&q=${encodeURIComponent(queryText)}`;
+      const nRes = await fetch(nUrl);
+      const nData = await nRes.json();
+      for (const item of Array.isArray(nData) ? nData : []) {
+        const lat = parseFloat(item.lat);
+        const lng = parseFloat(item.lon);
+        const shortLabel = item.display_name.split(',').slice(0, 3).join(', ').trim();
+        const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+        if (shortLabel && !seen.has(key)) {
+          seen.add(key);
+          results.push({ label: shortLabel, lat, lng, isIndia: true });
+        }
+      }
+    } catch {}
+
+    results.sort((a, b) => {
+      if (a.isIndia !== b.isIndia) return a.isIndia ? -1 : 1;
+      return Math.hypot(a.lat - 25.75, a.lng - 82.68) - Math.hypot(b.lat - 25.75, b.lng - 82.68);
+    });
+
+    return results.slice(0, 6);
+  }
+
+  function jumpPickerTo(lat, lng, zoom = 15) {
+    if (!pickerMap) return;
+    pickerMap.flyTo({ center: [lng, lat], zoom });
+    pickerMarker.setLngLat([lng, lat]);
+    updatePickerLocationDetails(lat, lng);
+    if (pickerSuggestionsEl) pickerSuggestionsEl.classList.add('hidden');
+  }
+
+  els.pickerSearchInput.addEventListener('input', () => {
+    const q = els.pickerSearchInput.value.trim();
+    const box = ensurePickerSuggestionsBox();
+    clearTimeout(pickerSearchTimer);
+
+    if (q.length < 2) {
+      box.classList.add('hidden');
+      return;
+    }
+
+    pickerSearchTimer = setTimeout(async () => {
+      const places = await queryIndianPlaces(q);
+      if (!places.length) {
+        box.classList.add('hidden');
+        return;
+      }
+      box.innerHTML = '';
+      places.forEach((p) => {
+        const div = document.createElement('div');
+        div.className = 'suggestion-item';
+        div.textContent = p.label;
+        div.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          els.pickerSearchInput.value = p.label;
+          jumpPickerTo(p.lat, p.lng, 15);
+        });
+        box.appendChild(div);
+      });
+      box.classList.remove('hidden');
+    }, 150);
+  });
+
   async function searchInsidePicker() {
     const q = els.pickerSearchInput.value.trim();
     if (!q || !pickerMap) return;
 
     els.btnPickerSearch.disabled = true;
+    els.btnPickerSearch.textContent = '⏳...';
     try {
-      const res = await fetch('/api/resolve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: q })
-      });
-      const data = await res.json();
-      if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
-        pickerMap.flyTo({ center: [data.lng, data.lat], zoom: 15 });
-        pickerMarker.setLngLat([data.lng, data.lat]);
-        updatePickerLocationDetails(data.lat, data.lng);
+      // First check if user pasted a Google Maps link or Plus Code
+      if (hasSpecialFormat(q)) {
+        const res = await fetch('/api/resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: q })
+        });
+        const data = await res.json();
+        if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
+          jumpPickerTo(data.lat, data.lng, 16);
+          return;
+        }
+      }
+
+      // Otherwise search Indian villages/towns directly
+      const places = await queryIndianPlaces(q);
+      if (places.length > 0) {
+        jumpPickerTo(places[0].lat, places[0].lng, 15);
       } else {
         showToast('यह स्थान नहीं मिला, कृपया नज़दीकी कस्बे का नाम लिखें');
       }
@@ -355,6 +466,7 @@
       showToast('Search failed');
     } finally {
       els.btnPickerSearch.disabled = false;
+      els.btnPickerSearch.textContent = '🔍 Find';
     }
   }
 
