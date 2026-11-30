@@ -29,9 +29,9 @@
     });
 
     const mapCanvas = map.getCanvas();
-    // H.264 requires even width and height
-    const width = mapCanvas.width % 2 === 0 ? mapCanvas.width : mapCanvas.width - 1;
-    const height = mapCanvas.height % 2 === 0 ? mapCanvas.height : mapCanvas.height - 1;
+    // Align to 16px macroblock boundaries (required by hardware H.264 encoders)
+    const width = Math.max(320, mapCanvas.width & ~15);
+    const height = Math.max(320, mapCanvas.height & ~15);
 
     const compositeCanvas = document.createElement('canvas');
     compositeCanvas.width = width;
@@ -41,10 +41,11 @@
     const startSlug = (appState.start.displayLabel || 'start').replace(/\s+/g, '-');
     const endSlug = (appState.end.displayLabel || 'destination').replace(/\s+/g, '-');
 
-    // Use WebCodecs H.264 + Mp4Muxer for WhatsApp-compatible seekable MP4 with proper duration metadata
+    let exportedOk = false;
+
     if (typeof VideoEncoder !== 'undefined' && typeof Mp4Muxer !== 'undefined') {
       try {
-        await exportWithMp4Muxer({
+        exportedOk = await exportWithMp4Muxer({
           appState,
           mapCanvas,
           overlayCanvas,
@@ -56,20 +57,11 @@
           filename: `${startSlug}-to-${endSlug}.mp4`
         });
       } catch (err) {
-        console.warn('WebCodecs MP4 failed, falling back to MediaRecorder:', err);
-        await exportWithMediaRecorder({
-          appState,
-          mapCanvas,
-          overlayCanvas,
-          compositeCanvas,
-          compCtx,
-          width,
-          height,
-          recPercent,
-          filenameBase: `${startSlug}-to-${endSlug}`
-        });
+        console.warn('WebCodecs MP4 failed, switching to fallback:', err);
       }
-    } else {
+    }
+
+    if (!exportedOk) {
       await exportWithMediaRecorder({
         appState,
         mapCanvas,
@@ -110,6 +102,8 @@
   }) {
     const fps = 60;
     const isNight = appState.theme === 'night';
+    let encodedChunksCount = 0;
+    let encoderFailed = false;
 
     const muxer = new Mp4Muxer.Muxer({
       target: new Mp4Muxer.ArrayBufferTarget(),
@@ -118,57 +112,70 @@
         width,
         height
       },
-      fastStart: 'in-memory' // Writes proper moov atom at file start so WhatsApp & players track duration!
+      fastStart: 'in-memory'
     });
 
     const encoder = new VideoEncoder({
-      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-      error: (e) => console.error('VideoEncoder error:', e)
+      output: (chunk, meta) => {
+        encodedChunksCount++;
+        muxer.addVideoChunk(chunk, meta);
+      },
+      error: (e) => {
+        console.error('VideoEncoder error:', e);
+        encoderFailed = true;
+      }
     });
 
-    // Baseline/Main H.264 Level 4.1 (universally supported by WhatsApp, Android, iOS & Windows)
-    const codecCandidates = ['avc1.420028', 'avc1.42001f', 'avc1.4d0028'];
-    let selectedCodec = 'avc1.42001f';
+    const codecCandidates = ['avc1.42E01E', 'avc1.42001f', 'avc1.4d002a', 'avc1.640028'];
+    let selectedCodec = null;
     for (const c of codecCandidates) {
-      const support = await VideoEncoder.isConfigSupported({
-        codec: c,
-        width,
-        height,
-        bitrate: 10_000_000,
-        framerate: fps
-      });
-      if (support.supported) {
-        selectedCodec = c;
-        break;
+      try {
+        const support = await VideoEncoder.isConfigSupported({
+          codec: c,
+          width,
+          height,
+          bitrate: 8_000_000,
+          framerate: fps
+        });
+        if (support.supported) {
+          selectedCodec = c;
+          break;
+        }
+      } catch {
+        // try next
       }
     }
+
+    if (!selectedCodec) return false;
 
     encoder.configure({
       codec: selectedCodec,
       width,
       height,
-      bitrate: 10_000_000,
-      framerate: fps,
-      avc: { format: 'avc' }
+      bitrate: 8_000_000,
+      framerate: fps
     });
 
     let finished = false;
     let frameIndex = 0;
-    const startTimePerf = performance.now();
+    const frameDurationUs = Math.round(1_000_000 / fps);
 
     await new Promise((resolve) => {
       function captureStep() {
+        if (encoderFailed) {
+          finished = true;
+          resolve();
+          return;
+        }
+
         if (!finished) {
           renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
 
-          const elapsedUs = Math.round((performance.now() - startTimePerf) * 1000);
-          const timestampUs = Math.max(frameIndex * Math.round(1_000_000 / fps), elapsedUs);
-          const durationUs = Math.round(1_000_000 / fps);
-
-          if (encoder.encodeQueueSize <= 6) {
+          if (encoder.state === 'configured' && encoder.encodeQueueSize <= 8) {
+            const timestampUs = frameIndex * frameDurationUs;
             const frame = new VideoFrame(compositeCanvas, {
               timestamp: timestampUs,
-              duration: durationUs
+              duration: frameDurationUs
             });
             encoder.encode(frame, { keyFrame: frameIndex % 60 === 0 });
             frame.close();
@@ -193,13 +200,26 @@
       requestAnimationFrame(captureStep);
     });
 
+    if (encoderFailed || encodedChunksCount < 10) {
+      try {
+        encoder.close();
+      } catch {}
+      return false;
+    }
+
     await encoder.flush();
     encoder.close();
     muxer.finalize();
 
     const { buffer } = muxer.target;
+    // Guard against empty/header-only files (like 581 B)
+    if (!buffer || buffer.byteLength < 50_000) {
+      return false;
+    }
+
     const blob = new Blob([buffer], { type: 'video/mp4' });
     triggerDownload(blob, filename);
+    return true;
   }
 
   async function exportWithMediaRecorder({
