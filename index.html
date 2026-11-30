@@ -63,7 +63,12 @@
             <h3>रास्ते के स्टॉप्स (Optional Stops)</h3>
             <p class="sub-hint">हर स्टॉप पर गाड़ी अपने आप धीमी होगी और सड़क किनारे झंडा + ग्रीन टिक लगेगा</p>
           </div>
-          <button type="button" id="btn-add-stop" class="btn-outline-sm">+ Add Stop</button>
+          <div class="stops-actions">
+            <button type="button" id="btn-paste-stops" class="btn-paste-sm" title="Copy a table of Stop Name & Distance (km) and click here">
+              📋 Paste Table
+            </button>
+            <button type="button" id="btn-add-stop" class="btn-outline-sm">+ Add Stop</button>
+          </div>
         </div>
         <div id="stops-container" class="stops-list"></div>
       </section>
@@ -123,12 +128,12 @@
 
         <div class="colors-row">
           <label class="color-picker-pill">
-            <span>Path</span>
-            <input type="color" id="setup-path-color" value="#00e5ff" />
+            <span>Covered</span>
+            <input type="color" id="setup-path-color" value="#22c55e" />
           </label>
           <label class="color-picker-pill">
-            <span>Border</span>
-            <input type="color" id="setup-border-color" value="#0a192f" />
+            <span>Road</span>
+            <input type="color" id="setup-border-color" value="#1e293b" />
           </label>
         </div>
       </section>
@@ -202,16 +207,29 @@
           <strong id="live-tilt-val">48°</strong>
         </label>
         <label class="mini-color">
-          <span>Path</span>
-          <input type="color" id="live-path-color" value="#00e5ff" />
+          <span>Covered</span>
+          <input type="color" id="live-path-color" value="#22c55e" />
         </label>
         <label class="mini-color">
-          <span>Border</span>
-          <input type="color" id="live-border-color" value="#0a192f" />
+          <span>Road</span>
+          <input type="color" id="live-border-color" value="#1e293b" />
         </label>
       </div>
     </div>
   </section>
+
+  <!-- Manual Paste Fallback Modal (if browser blocks clipboard permission) -->
+  <div id="paste-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Paste Stops Table</h3>
+      <p class="sub-hint">Excel, Google Sheets या WhatsApp से कॉपी की गई टेबल यहाँ पेस्ट करें (जैसे: <code>सतहरिया  12</code>)</p>
+      <textarea id="paste-textarea" rows="6" placeholder="सतहरिया&#9;12&#10;मछलीशहर&#9;28&#10;सिकरारा&#9;14"></textarea>
+      <div class="modal-actions">
+        <button type="button" id="btn-cancel-paste" class="btn-ghost-sm">Cancel</button>
+        <button type="button" id="btn-apply-paste" class="btn-outline-sm">Fill Stops</button>
+      </div>
+    </div>
+  </div>
 
   <div id="toast-box" class="toast hidden"></div>
 
