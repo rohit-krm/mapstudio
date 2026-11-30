@@ -236,6 +236,7 @@ select:focus {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .btn-secondary:hover {
@@ -850,7 +851,7 @@ input[type="range"] {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.76);
+  background: rgba(0, 0, 0, 0.78);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -867,11 +868,11 @@ input[type="range"] {
   padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
 }
 
 .picker-modal-card {
-  max-width: 680px;
+  max-width: 720px;
 }
 
 .picker-header {
@@ -882,13 +883,26 @@ input[type="range"] {
   gap: 8px;
 }
 
+.picker-top-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.picker-search-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 .picker-coords-pill {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--accent);
   background: rgba(0, 229, 255, 0.1);
   border: 1px solid rgba(0, 229, 255, 0.3);
-  padding: 5px 10px;
+  padding: 5px 9px;
   border-radius: 8px;
   font-variant-numeric: tabular-nums;
 }
