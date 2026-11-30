@@ -1,0 +1,536 @@
+(function () {
+  const STORAGE_KEY = 'mapstudio_pro_state_v1';
+
+  const defaultState = {
+    start: {
+      query: '',
+      label: '',
+      lat: null,
+      lng: null
+    },
+    end: {
+      query: 'Jaunpur, Uttar Pradesh',
+      label: 'जौनपुर',
+      lat: 25.7464,
+      lng: 82.6837
+    },
+    stops: [],
+    mode: 'car',
+    ratio: '9:16',
+    maxSpeed: 60,
+    routeZoom: 13.5,
+    tilt: 48,
+    earthZoomIn: true,
+    earthZoomOut: false,
+    pathColor: '#00e5ff',
+    borderColor: '#0a192f',
+    totalDistanceKm: 0,
+    routeCoords: []
+  };
+
+  let appState = loadSavedState();
+
+  // DOM References
+  const els = {
+    setupScreen: document.getElementById('setup-screen'),
+    studioScreen: document.getElementById('studio-screen'),
+    startQuery: document.getElementById('start-query'),
+    startLabel: document.getElementById('start-label'),
+    startSuggestions: document.getElementById('start-suggestions'),
+    startStatus: document.getElementById('start-coords-status'),
+    endQuery: document.getElementById('end-query'),
+    endLabel: document.getElementById('end-label'),
+    endSuggestions: document.getElementById('end-suggestions'),
+    endStatus: document.getElementById('end-coords-status'),
+    btnCalcDistance: document.getElementById('btn-calc-distance'),
+    distanceResult: document.getElementById('distance-result'),
+    btnAddStop: document.getElementById('btn-add-stop'),
+    stopsContainer: document.getElementById('stops-container'),
+    setupSpeed: document.getElementById('setup-speed'),
+    setupSpeedVal: document.getElementById('setup-speed-val'),
+    setupZoom: document.getElementById('setup-zoom'),
+    setupZoomVal: document.getElementById('setup-zoom-val'),
+    setupTilt: document.getElementById('setup-tilt'),
+    setupTiltVal: document.getElementById('setup-tilt-val'),
+    toggleEarthIn: document.getElementById('toggle-earth-in'),
+    toggleEarthOut: document.getElementById('toggle-earth-out'),
+    setupPathColor: document.getElementById('setup-path-color'),
+    setupBorderColor: document.getElementById('setup-border-color'),
+    btnLaunchStudio: document.getElementById('btn-launch-studio'),
+    btnBackSetup: document.getElementById('btn-back-setup'),
+    btnResetAll: document.getElementById('btn-reset-all'),
+    studioHeading: document.getElementById('studio-route-heading'),
+    videoFrame: document.getElementById('video-frame-container'),
+    btnPlayPause: document.getElementById('btn-play-pause'),
+    btnReplay: document.getElementById('btn-replay'),
+    scrubber: document.getElementById('timeline-scrubber'),
+    liveSpeed: document.getElementById('live-speed'),
+    liveSpeedVal: document.getElementById('live-speed-val'),
+    liveZoom: document.getElementById('live-zoom'),
+    liveZoomVal: document.getElementById('live-zoom-val'),
+    liveTilt: document.getElementById('live-tilt'),
+    liveTiltVal: document.getElementById('live-tilt-val'),
+    livePathColor: document.getElementById('live-path-color'),
+    liveBorderColor: document.getElementById('live-border-color'),
+    btnExportVideo: document.getElementById('btn-export-video'),
+    toastBox: document.getElementById('toast-box')
+  };
+
+  function loadSavedState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return structuredClone(defaultState);
+      return { ...structuredClone(defaultState), ...JSON.parse(raw) };
+    } catch {
+      return structuredClone(defaultState);
+    }
+  }
+
+  function saveState() {
+    try {
+      const toSave = { ...appState, routeCoords: [] };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+    } catch (e) {
+      console.warn('Storage save skipped:', e);
+    }
+  }
+
+  function showToast(msg, duration = 3000) {
+    els.toastBox.textContent = msg;
+    els.toastBox.classList.remove('hidden');
+    clearTimeout(els.toastBox._timer);
+    els.toastBox._timer = setTimeout(() => {
+      els.toastBox.classList.add('hidden');
+    }, duration);
+  }
+
+  // Hydrate initial UI from saved state
+  function hydrateUI() {
+    els.startQuery.value = appState.start.query || '';
+    els.startLabel.value = appState.start.label || '';
+    els.startStatus.textContent = appState.start.lat
+      ? `${appState.start.lat.toFixed(4)}, ${appState.start.lng.toFixed(4)}`
+      : 'Location not set';
+
+    els.endQuery.value = appState.end.query || 'Jaunpur, Uttar Pradesh';
+    els.endLabel.value = appState.end.label || 'जौनपुर';
+    els.endStatus.textContent = appState.end.lat
+      ? `${appState.end.lat.toFixed(4)}, ${appState.end.lng.toFixed(4)}`
+      : 'Location not set';
+
+    els.setupSpeed.value = appState.maxSpeed;
+    els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
+    els.setupZoom.value = appState.routeZoom;
+    els.setupZoomVal.textContent = `${appState.routeZoom}x`;
+    els.setupTilt.value = appState.tilt;
+    els.setupTiltVal.textContent = `${appState.tilt}°`;
+
+    els.toggleEarthIn.checked = !!appState.earthZoomIn;
+    els.toggleEarthOut.checked = !!appState.earthZoomOut;
+    els.setupPathColor.value = appState.pathColor;
+    els.setupBorderColor.value = appState.borderColor;
+
+    document.querySelectorAll('#mode-selector .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === appState.mode);
+    });
+
+    document.querySelectorAll('#ratio-selector .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.ratio === appState.ratio);
+    });
+
+    renderStopsList();
+  }
+
+  // Parse Google Maps URL or direct coordinates via backend resolver
+  async function resolveLocationInput(rawText, type) {
+    const text = rawText.trim();
+    if (!text) return null;
+
+    const isUrl = /^https?:\/\//i.test(text) || /maps\.app\.goo\.gl|google\.com\/maps/i.test(text);
+    const isDirectCoords = /^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/.test(text);
+
+    if (isUrl || isDirectCoords) {
+      const statusEl = type === 'start' ? els.startStatus : els.endStatus;
+      statusEl.textContent = 'Resolving exact coordinates...';
+      try {
+        const res = await fetch('/api/resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: text })
+        });
+        const data = await res.json();
+        if (res.ok && data.lat && data.lng) {
+          appState[type].lat = data.lat;
+          appState[type].lng = data.lng;
+          appState[type].query = text;
+          statusEl.textContent = `Exact Pin: ${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
+          saveState();
+          showToast('Exact Google Maps location locked!');
+          return { lat: data.lat, lng: data.lng };
+        } else {
+          statusEl.textContent = data.error || 'Could not extract coordinates';
+          showToast(data.error || 'Invalid Google Maps link');
+        }
+      } catch (err) {
+        statusEl.textContent = 'Link resolve error';
+        showToast('Network error while resolving link');
+      }
+    }
+    return null;
+  }
+
+  // Photon / Nominatim Live Place Search
+  function attachAutocomplete(inputEl, listEl, type) {
+    let debounceTimer;
+
+    inputEl.addEventListener('input', () => {
+      const val = inputEl.value.trim();
+      appState[type].query = val;
+      clearTimeout(debounceTimer);
+
+      if (!val || /^https?:\/\//i.test(val) || /^(-?\d+\.\d+)\s*,/.test(val)) {
+        listEl.classList.add('hidden');
+        return;
+      }
+
+      debounceTimer = setTimeout(async () => {
+        try {
+          const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(val)}&limit=5`;
+          const res = await fetch(url);
+          const data = await res.json();
+          const features = data.features || [];
+
+          if (!features.length) {
+            listEl.classList.add('hidden');
+            return;
+          }
+
+          listEl.innerHTML = '';
+          features.forEach((f) => {
+            const props = f.properties || {};
+            const name = props.name || '';
+            const state = props.state || '';
+            const country = props.country || '';
+            const display = [name, state, country].filter(Boolean).join(', ');
+
+            const div = document.createElement('div');
+            div.className = 'suggestion-item';
+            div.textContent = display;
+            div.addEventListener('click', () => {
+              const [lng, lat] = f.geometry.coordinates;
+              appState[type].query = display;
+              appState[type].lat = lat;
+              appState[type].lng = lng;
+              inputEl.value = display;
+
+              const labelEl = type === 'start' ? els.startLabel : els.endLabel;
+              if (!labelEl.value.trim()) {
+                labelEl.value = name;
+                appState[type].label = name;
+              }
+
+              const statusEl = type === 'start' ? els.startStatus : els.endStatus;
+              statusEl.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+              listEl.classList.add('hidden');
+              saveState();
+            });
+            listEl.appendChild(div);
+          });
+
+          listEl.classList.remove('hidden');
+        } catch {
+          listEl.classList.add('hidden');
+        }
+      }, 300);
+    });
+
+    inputEl.addEventListener('blur', () => {
+      setTimeout(() => listEl.classList.add('hidden'), 200);
+      resolveLocationInput(inputEl.value, type);
+    });
+  }
+
+  // Stops Management
+  function renderStopsList() {
+    els.stopsContainer.innerHTML = '';
+    appState.stops.forEach((stop, idx) => {
+      const row = document.createElement('div');
+      row.className = 'stop-row';
+      row.innerHTML = `
+        <input type="text" placeholder="स्टॉप का नाम (हिंदी/English) — जैसे: सतहरिया" value="${stop.name || ''}" data-idx="${idx}" class="stop-name-input" />
+        <input type="number" step="0.5" min="0.5" placeholder="गंतव्य से दूरी (km)" value="${stop.kmFromDest || ''}" data-idx="${idx}" class="stop-km-input" />
+        <button type="button" class="btn-remove-stop" data-idx="${idx}">✕</button>
+      `;
+      els.stopsContainer.appendChild(row);
+    });
+
+    els.stopsContainer.querySelectorAll('.stop-name-input').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        const i = Number(e.target.dataset.idx);
+        appState.stops[i].name = e.target.value;
+        saveState();
+      });
+    });
+
+    els.stopsContainer.querySelectorAll('.stop-km-input').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        const i = Number(e.target.dataset.idx);
+        appState.stops[i].kmFromDest = parseFloat(e.target.value) || 0;
+        saveState();
+      });
+    });
+
+    els.stopsContainer.querySelectorAll('.btn-remove-stop').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const i = Number(e.target.dataset.idx);
+        appState.stops.splice(i, 1);
+        renderStopsList();
+        saveState();
+      });
+    });
+  }
+
+  // Fetch Real Route Geometry (OSRM) or Flight Great Circle
+  async function computeRouteAndDistance() {
+    if (!appState.start.lat || !appState.start.lng) {
+      await resolveLocationInput(els.startQuery.value, 'start');
+    }
+    if (!appState.end.lat || !appState.end.lng) {
+      await resolveLocationInput(els.endQuery.value, 'end');
+    }
+
+    if (!appState.start.lat || !appState.end.lat) {
+      showToast('कृपया पहले Starting और Destination location चुनें या Google Maps लिंक डालें');
+      return false;
+    }
+
+    const startPt = [appState.start.lng, appState.start.lat];
+    const endPt = [appState.end.lng, appState.end.lat];
+
+    if (appState.mode === 'flight') {
+      const line = turf.greatCircle(turf.point(startPt), turf.point(endPt), { npoints: 160 });
+      const coords = line.geometry.coordinates;
+      const distKm = turf.length(line, { units: 'kilometers' });
+      appState.routeCoords = coords;
+      appState.totalDistanceKm = distKm;
+      els.distanceResult.textContent = `कुल हवाई दूरी: ${distKm.toFixed(1)} km`;
+      return true;
+    }
+
+    const profile = appState.mode === 'bike' ? 'bike' : 'driving';
+    const url = `https://router.project-osrm.org/route/v1/${profile}/${startPt[0]},${startPt[1]};${endPt[0]},${endPt[1]}?overview=full&geometries=geojson`;
+
+    try {
+      els.distanceResult.textContent = 'Calculating...';
+      const res = await fetch(url);
+      const data = await res.json();
+
+      if (data.routes && data.routes.length > 0) {
+        const route = data.routes[0];
+        appState.routeCoords = route.geometry.coordinates;
+        appState.totalDistanceKm = route.distance / 1000;
+        els.distanceResult.textContent = `कुल दूरी: ${appState.totalDistanceKm.toFixed(1)} km`;
+        return true;
+      }
+    } catch (err) {
+      console.warn('OSRM fallback to straight line:', err);
+    }
+
+    // Fallback straight interpolation
+    const fallbackLine = turf.lineString([startPt, endPt]);
+    const distKm = turf.length(fallbackLine, { units: 'kilometers' });
+    appState.routeCoords = [startPt, endPt];
+    appState.totalDistanceKm = distKm;
+    els.distanceResult.textContent = `कुल दूरी: ${distKm.toFixed(1)} km`;
+    return true;
+  }
+
+  // Event Bindings
+  attachAutocomplete(els.startQuery, els.startSuggestions, 'start');
+  attachAutocomplete(els.endQuery, els.endSuggestions, 'end');
+
+  els.startLabel.addEventListener('input', () => {
+    appState.start.label = els.startLabel.value;
+    saveState();
+  });
+
+  els.endLabel.addEventListener('input', () => {
+    appState.end.label = els.endLabel.value;
+    saveState();
+  });
+
+  els.btnCalcDistance.addEventListener('click', computeRouteAndDistance);
+
+  els.btnAddStop.addEventListener('click', () => {
+    appState.stops.push({ name: '', kmFromDest: '' });
+    renderStopsList();
+    saveState();
+  });
+
+  document.querySelectorAll('#mode-selector .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#mode-selector .seg-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      appState.mode = btn.dataset.mode;
+      saveState();
+    });
+  });
+
+  document.querySelectorAll('#ratio-selector .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#ratio-selector .seg-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      appState.ratio = btn.dataset.ratio;
+      saveState();
+    });
+  });
+
+  els.setupSpeed.addEventListener('input', () => {
+    appState.maxSpeed = Number(els.setupSpeed.value);
+    els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
+    saveState();
+  });
+
+  els.setupZoom.addEventListener('input', () => {
+    appState.routeZoom = Number(els.setupZoom.value);
+    els.setupZoomVal.textContent = `${appState.routeZoom}x`;
+    saveState();
+  });
+
+  els.setupTilt.addEventListener('input', () => {
+    appState.tilt = Number(els.setupTilt.value);
+    els.setupTiltVal.textContent = `${appState.tilt}°`;
+    saveState();
+  });
+
+  els.toggleEarthIn.addEventListener('change', () => {
+    appState.earthZoomIn = els.toggleEarthIn.checked;
+    saveState();
+  });
+
+  els.toggleEarthOut.addEventListener('change', () => {
+    appState.earthZoomOut = els.toggleEarthOut.checked;
+    saveState();
+  });
+
+  els.setupPathColor.addEventListener('input', () => {
+    appState.pathColor = els.setupPathColor.value;
+    saveState();
+  });
+
+  els.setupBorderColor.addEventListener('input', () => {
+    appState.borderColor = els.setupBorderColor.value;
+    saveState();
+  });
+
+  els.btnResetAll.addEventListener('click', () => {
+    localStorage.removeItem(STORAGE_KEY);
+    appState = structuredClone(defaultState);
+    hydrateUI();
+    els.distanceResult.textContent = 'कुल दूरी: -- km';
+    showToast('Settings reset to default');
+  });
+
+  // Launch Studio (Step 2)
+  els.btnLaunchStudio.addEventListener('click', async () => {
+    els.btnLaunchStudio.disabled = true;
+    els.btnLaunchStudio.textContent = 'Preparing Route...';
+
+    const ok = await computeRouteAndDistance();
+    els.btnLaunchStudio.disabled = false;
+    els.btnLaunchStudio.textContent = 'Open Map & Generate Video →';
+
+    if (!ok) return;
+
+    const startDisplay = appState.start.label.trim() || appState.start.query.split(',')[0] || 'Start';
+    const endDisplay = appState.end.label.trim() || appState.end.query.split(',')[0] || 'जौनपुर';
+
+    appState.start.displayLabel = startDisplay;
+    appState.end.displayLabel = endDisplay;
+
+    els.studioHeading.textContent = `${startDisplay} → ${endDisplay}`;
+
+    // Apply Aspect Ratio class
+    els.videoFrame.className = 'video-frame';
+    if (appState.ratio === '9:16') els.videoFrame.classList.add('ratio-9-16');
+    else if (appState.ratio === '16:9') els.videoFrame.classList.add('ratio-16-9');
+    else els.videoFrame.classList.add('ratio-1-1');
+
+    // Sync live controls
+    els.liveSpeed.value = appState.maxSpeed;
+    els.liveSpeedVal.textContent = appState.maxSpeed;
+    els.liveZoom.value = appState.routeZoom;
+    els.liveZoomVal.textContent = appState.routeZoom;
+    els.liveTilt.value = appState.tilt;
+    els.liveTiltVal.textContent = `${appState.tilt}°`;
+    els.livePathColor.value = appState.pathColor;
+    els.liveBorderColor.value = appState.borderColor;
+
+    els.setupScreen.classList.add('hidden');
+    els.studioScreen.classList.remove('hidden');
+
+    if (window.MapEngine) {
+      window.MapEngine.init(appState);
+    }
+  });
+
+  els.btnBackSetup.addEventListener('click', () => {
+    if (window.MapEngine) window.MapEngine.pause();
+    els.studioScreen.classList.add('hidden');
+    els.setupScreen.classList.remove('hidden');
+  });
+
+  // Studio Live Controls
+  els.btnPlayPause.addEventListener('click', () => {
+    if (!window.MapEngine) return;
+    const isPlaying = window.MapEngine.togglePlay();
+    els.btnPlayPause.textContent = isPlaying ? '❚❚' : '▶';
+  });
+
+  els.btnReplay.addEventListener('click', () => {
+    if (!window.MapEngine) return;
+    window.MapEngine.replay();
+    els.btnPlayPause.textContent = '❚❚';
+  });
+
+  els.scrubber.addEventListener('input', () => {
+    if (!window.MapEngine) return;
+    window.MapEngine.seek(Number(els.scrubber.value) / 1000);
+  });
+
+  els.liveSpeed.addEventListener('input', () => {
+    appState.maxSpeed = Number(els.liveSpeed.value);
+    els.liveSpeedVal.textContent = appState.maxSpeed;
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.liveZoom.addEventListener('input', () => {
+    appState.routeZoom = Number(els.liveZoom.value);
+    els.liveZoomVal.textContent = appState.routeZoom;
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.liveTilt.addEventListener('input', () => {
+    appState.tilt = Number(els.liveTilt.value);
+    els.liveTiltVal.textContent = `${appState.tilt}°`;
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.livePathColor.addEventListener('input', () => {
+    appState.pathColor = els.livePathColor.value;
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.liveBorderColor.addEventListener('input', () => {
+    appState.borderColor = els.liveBorderColor.value;
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.btnExportVideo.addEventListener('click', () => {
+    if (window.VideoExporter) {
+      window.VideoExporter.startExport(appState);
+    }
+  });
+
+  hydrateUI();
+})();
