@@ -34,6 +34,12 @@
 
   let appState = loadSavedState();
 
+  // Map Pin Picker state
+  let pickerMap = null;
+  let pickerMarker = null;
+  let pickerTargetType = 'start';
+  let pickerSelectedCoords = { lat: 25.7464, lng: 82.6837 };
+
   const els = {
     setupScreen: document.getElementById('setup-screen'),
     studioScreen: document.getElementById('studio-screen'),
@@ -41,10 +47,17 @@
     startLabel: document.getElementById('start-label'),
     startSuggestions: document.getElementById('start-suggestions'),
     startStatus: document.getElementById('start-coords-status'),
+    btnPickStart: document.getElementById('btn-pick-start'),
     endQuery: document.getElementById('end-query'),
     endLabel: document.getElementById('end-label'),
     endSuggestions: document.getElementById('end-suggestions'),
     endStatus: document.getElementById('end-coords-status'),
+    btnPickEnd: document.getElementById('btn-pick-end'),
+    mapPickerModal: document.getElementById('map-picker-modal'),
+    pickerModalTitle: document.getElementById('picker-modal-title'),
+    pickerCoordsReadout: document.getElementById('picker-coords-readout'),
+    btnCancelPicker: document.getElementById('btn-cancel-picker'),
+    btnConfirmPicker: document.getElementById('btn-confirm-picker'),
     btnCalcDistance: document.getElementById('btn-calc-distance'),
     distanceResult: document.getElementById('distance-result'),
     stopsSection: document.getElementById('stops-section'),
@@ -180,6 +193,105 @@
     renderStopsList();
   }
 
+  // Interactive Map Pin Picker Modal
+  function openMapPicker(type) {
+    pickerTargetType = type;
+    els.pickerModalTitle.textContent =
+      type === 'start' ? '📍 Pick Starting Pin on Map' : '📍 Pick Destination Pin on Map';
+
+    const existing = appState[type];
+    const other = type === 'start' ? appState.end : appState.start;
+
+    const initLat = existing.lat || other.lat || 25.7464;
+    const initLng = existing.lng || other.lng || 82.6837;
+    pickerSelectedCoords = { lat: initLat, lng: initLng };
+    els.pickerCoordsReadout.textContent = `${initLat.toFixed(5)}, ${initLng.toFixed(5)}`;
+
+    els.mapPickerModal.classList.remove('hidden');
+
+    if (!pickerMap) {
+      pickerMap = new maplibregl.Map({
+        container: 'picker-map-canvas',
+        style: {
+          version: 8,
+          sources: {
+            sat: {
+              type: 'raster',
+              tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+              ],
+              tileSize: 256
+            },
+            labels: {
+              type: 'raster',
+              tiles: [
+                'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'
+              ],
+              tileSize: 256
+            }
+          },
+          layers: [
+            { id: 'sat', type: 'raster', source: 'sat' },
+            { id: 'labels', type: 'raster', source: 'labels' }
+          ]
+        },
+        center: [initLng, initLat],
+        zoom: 13
+      });
+
+      pickerMap.addControl(new maplibregl.NavigationControl(), 'top-right');
+
+      pickerMarker = new maplibregl.Marker({ draggable: true, color: '#00e5ff' })
+        .setLngLat([initLng, initLat])
+        .addTo(pickerMap);
+
+      pickerMarker.on('dragend', () => {
+        const pos = pickerMarker.getLngLat();
+        pickerSelectedCoords = { lat: pos.lat, lng: pos.lng };
+        els.pickerCoordsReadout.textContent = `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`;
+      });
+
+      pickerMap.on('click', (e) => {
+        pickerSelectedCoords = { lat: e.lngLat.lat, lng: e.lngLat.lng };
+        pickerMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
+        els.pickerCoordsReadout.textContent = `${e.lngLat.lat.toFixed(5)}, ${e.lngLat.lng.toFixed(5)}`;
+      });
+    } else {
+      setTimeout(() => {
+        pickerMap.resize();
+        pickerMap.jumpTo({ center: [initLng, initLat], zoom: 13 });
+        pickerMarker.setLngLat([initLng, initLat]);
+      }, 30);
+    }
+  }
+
+  els.btnPickStart.addEventListener('click', () => openMapPicker('start'));
+  els.btnPickEnd.addEventListener('click', () => openMapPicker('end'));
+
+  els.btnCancelPicker.addEventListener('click', () => {
+    els.mapPickerModal.classList.add('hidden');
+  });
+
+  els.btnConfirmPicker.addEventListener('click', () => {
+    const { lat, lng } = pickerSelectedCoords;
+    const coordStr = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    appState[pickerTargetType].lat = lat;
+    appState[pickerTargetType].lng = lng;
+    appState[pickerTargetType].query = coordStr;
+
+    const inputEl = pickerTargetType === 'start' ? els.startQuery : els.endQuery;
+    const statusEl = pickerTargetType === 'start' ? els.startStatus : els.endStatus;
+    inputEl.value = coordStr;
+    statusEl.textContent = `Map Pin Locked: ${coordStr}`;
+
+    els.mapPickerModal.classList.add('hidden');
+    saveState();
+    showToast('Exact map pin selected!');
+    if (appState.start.lat && appState.end.lat) {
+      computeRouteAndDistance();
+    }
+  });
+
   function hasSpecialFormat(text) {
     return (
       /^https?:\/\//i.test(text) ||
@@ -189,7 +301,6 @@
     );
   }
 
-  // Unified Resolver via /api/resolve (supports Google Maps Links, Plus Codes, Coordinates & Addresses)
   async function resolveLocationInput(rawText, type) {
     const text = rawText.trim();
     if (!text) return null;
@@ -213,7 +324,7 @@
         return { lat: data.lat, lng: data.lng };
       } else {
         statusEl.textContent = data.error || 'Location not found';
-        showToast(data.error || 'सटीक स्थान नहीं मिला — Google Maps लिंक या Plus Code पेस्ट करें');
+        showToast(data.error || 'सटीक स्थान नहीं मिला — Pick on Map बटन का उपयोग करें');
         return null;
       }
     } catch {
