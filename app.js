@@ -188,12 +188,22 @@
     );
   }
 
+  // Strip Google Plus Codes like "MHJ4+5CX, " so geocoders resolve the locality + PIN cleanly
+  function cleanAddressForGeocode(raw) {
+    return raw
+      .replace(/^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}\s*,?\s*/i, '')
+      .trim();
+  }
+
+  // Resolve either Google Maps URL/coords OR copied Google Maps text address ("Mithepar, UP 222161")
   async function resolveLocationInput(rawText, type) {
     const text = rawText.trim();
     if (!text) return null;
 
+    const statusEl = type === 'start' ? els.startStatus : els.endStatus;
+
+    // Case 1: Google Maps Link or "lat, lng"
     if (looksLikeMapLinkOrCoords(text)) {
-      const statusEl = type === 'start' ? els.startStatus : els.endStatus;
       statusEl.textContent = 'Resolving exact Google Maps pin...';
       try {
         const res = await fetch('/api/resolve', {
@@ -213,12 +223,69 @@
         } else {
           statusEl.textContent = data.error || 'Could not extract coordinates';
           showToast(data.error || 'Invalid Google Maps link');
+          return null;
         }
-      } catch (err) {
+      } catch {
         statusEl.textContent = 'Link resolve error';
         showToast('Network error while resolving link');
+        return null;
       }
     }
+
+    // Case 2: Copied Google Maps Text Address (e.g. "MHJ4+5CX, Mithepar, Uttar Pradesh 222161")
+    const cleaned = cleanAddressForGeocode(text);
+    if (!cleaned) return null;
+
+    statusEl.textContent = 'Finding address coordinates...';
+
+    // Try progressive queries (full cleaned address -> locality + PIN -> PIN code)
+    const parts = cleaned.split(',').map((p) => p.trim()).filter(Boolean);
+    const pinMatch = cleaned.match(/\b\d{6}\b/);
+    const candidateQueries = [cleaned];
+    if (parts.length > 2) candidateQueries.push(parts.slice(-2).join(', '));
+    if (pinMatch) candidateQueries.push(`${pinMatch[0]}, India`);
+
+    for (const q of candidateQueries) {
+      // 1) Try Photon geocoder
+      try {
+        const pUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=25.75&lon=82.68&limit=1`;
+        const pRes = await fetch(pUrl);
+        const pData = await pRes.json();
+        if (pData.features && pData.features.length > 0) {
+          const [lng, lat] = pData.features[0].geometry.coordinates;
+          appState[type].lat = lat;
+          appState[type].lng = lng;
+          appState[type].query = text;
+          statusEl.textContent = `Matched: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+          saveState();
+          return { lat, lng };
+        }
+      } catch {
+        // continue to Nominatim
+      }
+
+      // 2) Fallback to OpenStreetMap Nominatim (great for Indian villages & PIN codes)
+      try {
+        const nUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=1&q=${encodeURIComponent(q)}`;
+        const nRes = await fetch(nUrl);
+        const nData = await nRes.json();
+        if (Array.isArray(nData) && nData.length > 0) {
+          const lat = parseFloat(nData[0].lat);
+          const lng = parseFloat(nData[0].lon);
+          appState[type].lat = lat;
+          appState[type].lng = lng;
+          appState[type].query = text;
+          statusEl.textContent = `Matched: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+          saveState();
+          return { lat, lng };
+        }
+      } catch {
+        // continue next candidate
+      }
+    }
+
+    statusEl.textContent = 'Address not found — paste Google Maps link or Lat,Lng';
+    showToast('Address का सटीक स्थान नहीं मिला — Google Maps का Share Link पेस्ट करें');
     return null;
   }
 
@@ -270,20 +337,30 @@
   function attachAutocomplete(inputEl, listEl, type) {
     let debounceTimer;
     let activeController = null;
+    const statusEl = type === 'start' ? els.startStatus : els.endStatus;
 
     inputEl.addEventListener('paste', () => {
+      // Clear stale coordinates immediately when user pastes a new location
+      appState[type].lat = null;
+      appState[type].lng = null;
+      statusEl.textContent = 'Resolving pasted location...';
+      els.distanceResult.textContent = 'कुल दूरी: -- km';
+
       setTimeout(() => {
         const val = inputEl.value.trim();
-        if (looksLikeMapLinkOrCoords(val)) {
-          listEl.classList.add('hidden');
-          resolveLocationInput(val, type);
-        }
-      }, 20);
+        appState[type].query = val;
+        listEl.classList.add('hidden');
+        resolveLocationInput(val, type);
+      }, 25);
     });
 
     inputEl.addEventListener('input', () => {
       const val = inputEl.value.trim();
+      // Invalidate old coordinates whenever user edits the location text
       appState[type].query = val;
+      appState[type].lat = null;
+      appState[type].lng = null;
+      statusEl.textContent = val ? 'Pending location lookup...' : 'Location not set';
       clearTimeout(debounceTimer);
 
       if (!val || val.length < 2) {
@@ -297,7 +374,8 @@
         return;
       }
 
-      const cacheKey = val.toLowerCase();
+      const cleaned = cleanAddressForGeocode(val);
+      const cacheKey = cleaned.toLowerCase();
       if (searchCache.has(cacheKey)) {
         renderSuggestionItems(searchCache.get(cacheKey), inputEl, listEl, type);
         return;
@@ -308,7 +386,7 @@
         activeController = new AbortController();
 
         try {
-          const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(val)}&lat=25.75&lon=82.68&limit=6`;
+          const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(cleaned)}&lat=25.75&lon=82.68&limit=6`;
           const res = await fetch(url, { signal: activeController.signal });
           const data = await res.json();
           const features = (data.features || []).sort((a, b) => {
@@ -329,7 +407,7 @@
 
     inputEl.addEventListener('blur', () => {
       setTimeout(() => listEl.classList.add('hidden'), 180);
-      if (looksLikeMapLinkOrCoords(inputEl.value)) {
+      if (inputEl.value.trim() && (!appState[type].lat || !appState[type].lng)) {
         resolveLocationInput(inputEl.value, type);
       }
     });
@@ -441,15 +519,22 @@
   });
 
   async function computeRouteAndDistance() {
-    if (!appState.start.lat || !appState.start.lng) {
-      await resolveLocationInput(els.startQuery.value, 'start');
+    const startText = els.startQuery.value.trim();
+    const endText = els.endQuery.value.trim();
+
+    if (!startText || !endText) {
+      showToast('कृपया Starting और Destination location दोनों भरें');
+      return false;
     }
-    if (!appState.end.lat || !appState.end.lng) {
-      await resolveLocationInput(els.endQuery.value, 'end');
+
+    if (!appState.start.lat || !appState.start.lng || appState.start.query !== startText) {
+      await resolveLocationInput(startText, 'start');
+    }
+    if (!appState.end.lat || !appState.end.lng || appState.end.query !== endText) {
+      await resolveLocationInput(endText, 'end');
     }
 
     if (!appState.start.lat || !appState.end.lat) {
-      showToast('कृपया पहले Starting और Destination location चुनें या Google Maps लिंक डालें');
       return false;
     }
 
@@ -463,6 +548,7 @@
       appState.routeCoords = coords;
       appState.totalDistanceKm = distKm;
       els.distanceResult.textContent = `कुल हवाई दूरी: ${Math.round(distKm)} km`;
+      saveState();
       return true;
     }
 
@@ -479,6 +565,7 @@
         appState.routeCoords = route.geometry.coordinates;
         appState.totalDistanceKm = route.distance / 1000;
         els.distanceResult.textContent = `कुल दूरी: ${Math.round(appState.totalDistanceKm)} km`;
+        saveState();
         return true;
       }
     } catch (err) {
@@ -490,6 +577,7 @@
     appState.routeCoords = [startPt, endPt];
     appState.totalDistanceKm = distKm;
     els.distanceResult.textContent = `कुल दूरी: ${Math.round(distKm)} km`;
+    saveState();
     return true;
   }
 
