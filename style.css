@@ -118,10 +118,33 @@ body {
   gap: 8px;
 }
 
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .field-box label {
   font-size: 12px;
   font-weight: 600;
   color: #cbd5e1;
+}
+
+.btn-pick-pin {
+  background: rgba(0, 229, 255, 0.12);
+  color: var(--accent);
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-pick-pin:hover {
+  background: rgba(0, 229, 255, 0.22);
 }
 
 .autocomplete-wrap {
@@ -393,6 +416,17 @@ select:focus {
   white-space: nowrap;
 }
 
+.btn-primary-sm {
+  background: var(--accent);
+  color: #03111a;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
 /* Stop Behavior Bar */
 .stop-behavior-bar {
   display: flex;
@@ -637,7 +671,7 @@ input[type="range"] {
   z-index: 5;
 }
 
-/* Telemetry HUD: Integer Speedometer + Mini Progress Bar */
+/* Telemetry HUD */
 .telemetry-hud {
   position: absolute;
   top: 12px;
@@ -812,11 +846,11 @@ input[type="range"] {
   width: 80px;
 }
 
-/* Modal */
+/* Modals & Map Pin Picker */
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.76);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -834,6 +868,37 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.picker-modal-card {
+  max-width: 680px;
+}
+
+.picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.picker-coords-pill {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  background: rgba(0, 229, 255, 0.1);
+  border: 1px solid rgba(0, 229, 255, 0.3);
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.picker-map-box {
+  width: 100%;
+  height: 360px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .modal-actions {
