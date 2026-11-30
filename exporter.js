@@ -1,6 +1,22 @@
 (function () {
   let isExporting = false;
 
+  function getSupportedExportFormat() {
+    const candidates = [
+      { mime: 'video/mp4;codecs=avc1.42E01E', ext: 'mp4' },
+      { mime: 'video/mp4', ext: 'mp4' },
+      { mime: 'video/webm;codecs=vp9', ext: 'webm' },
+      { mime: 'video/webm', ext: 'webm' }
+    ];
+
+    for (const item of candidates) {
+      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(item.mime)) {
+        return item;
+      }
+    }
+    return { mime: 'video/webm', ext: 'webm' };
+  }
+
   async function startExport(appState) {
     if (isExporting || !window.MapEngine) return;
 
@@ -14,7 +30,7 @@
 
     isExporting = true;
     btnExport.disabled = true;
-    btnExport.textContent = 'Recording...';
+    btnExport.textContent = 'Recording 60fps...';
     recPill.classList.remove('hidden');
 
     await document.fonts.ready;
@@ -25,14 +41,13 @@
     compositeCanvas.height = mapCanvas.height;
     const compCtx = compositeCanvas.getContext('2d');
 
-    const stream = compositeCanvas.captureStream(30);
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : 'video/webm';
+    // Capture at true 60 FPS
+    const stream = compositeCanvas.captureStream(60);
+    const format = getSupportedExportFormat();
 
     const recorder = new MediaRecorder(stream, {
-      mimeType,
-      videoBitsPerSecond: 10_000_000 // 10 Mbps crisp HD
+      mimeType: format.mime,
+      videoBitsPerSecond: 14_000_000 // 14 Mbps ultra-crisp 60fps
     });
 
     const chunks = [];
@@ -53,7 +68,7 @@
       // 2. Vehicle, Flags & Hindi Labels
       compCtx.drawImage(overlayCanvas, 0, 0, w, h);
 
-      // 3. Burn-in Telemetry HUD into Exported Video
+      // 3. Burn-in Telemetry HUD
       drawHudOnExport(compCtx, w, h);
 
       const scrubVal = Number(document.getElementById('timeline-scrubber').value) || 0;
@@ -66,13 +81,13 @@
 
     recorder.onstop = () => {
       cancelAnimationFrame(compositeRaf);
-      const blob = new Blob(chunks, { type: mimeType });
+      const blob = new Blob(chunks, { type: format.mime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       const startSlug = (appState.start.displayLabel || 'start').replace(/\s+/g, '-');
       const endSlug = (appState.end.displayLabel || 'destination').replace(/\s+/g, '-');
       a.href = url;
-      a.download = `${startSlug}-to-${endSlug}-route.webm`;
+      a.download = `${startSlug}-to-${endSlug}-60fps.${format.ext}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -80,20 +95,19 @@
 
       isExporting = false;
       btnExport.disabled = false;
-      btnExport.textContent = '⬇ Export HD Video';
+      btnExport.textContent = '⬇ Export 60fps MP4';
       recPill.classList.add('hidden');
     };
 
-    recorder.start(200);
+    recorder.start(150);
     drawCompositeFrame();
 
-    // Replay animation from 0% to 100% and stop recorder on completion
     window.MapEngine.replay(() => {
       setTimeout(() => {
         if (recorder.state !== 'inactive') {
           recorder.stop();
         }
-      }, 450);
+      }, 400);
     });
   }
 
@@ -133,7 +147,7 @@
       c.textAlign = 'center';
       c.fillText(item.label, cx, y + 15 * scale);
 
-      c.fillStyle = '#00e5ff';
+      c.fillStyle = '#22c55e';
       c.font = `800 ${11.5 * scale}px Inter, sans-serif`;
       c.fillText(item.val, cx, y + 32 * scale);
     });
