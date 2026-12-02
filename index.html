@@ -41,14 +41,24 @@
         <div class="field-box">
           <div class="field-label-row">
             <label for="end-query">2. Destination Location</label>
-            <button type="button" id="btn-pick-end" class="btn-pick-pin" title="Pick exact pin on map">📍 Pick on Map</button>
+            <div style="display:flex; gap:5px; align-items:center;">
+              <label class="btn-pick-pin" style="cursor:pointer; margin:0;" title="Upload photo inside Destination map pin">
+                🖼️ Pin Photo
+                <input type="file" id="end-pin-photo-input" accept="image/*" class="hidden" />
+              </label>
+              <button type="button" id="btn-clear-pin-photo" class="btn-ghost-sm hidden" style="padding:3px 7px; font-size:10px;" title="Remove Pin Photo">✕</button>
+              <button type="button" id="btn-pick-end" class="btn-pick-pin" title="Pick exact pin on map">📍 Pick</button>
+            </div>
           </div>
           <div class="autocomplete-wrap">
             <input type="text" id="end-query" value="Jaunpur, Uttar Pradesh" placeholder="गंतव्य शहर, Plus Code या Google Maps लिंक..." autocomplete="off" />
             <div id="end-suggestions" class="suggestions-list hidden"></div>
           </div>
           <input type="text" id="end-label" class="label-input" value="जौनपुर" placeholder="वीडियो में दिखने वाला नाम — जैसे: जौनपुर" />
-          <small id="end-coords-status" class="coords-hint">25.7464, 82.6837</small>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <small id="end-coords-status" class="coords-hint">25.7464, 82.6837</small>
+            <small id="end-photo-status" class="coords-hint" style="color:#4ade80;"></small>
+          </div>
         </div>
       </section>
 
@@ -132,7 +142,7 @@
         <div id="stops-container" class="stops-list"></div>
       </section>
 
-      <!-- Speed, Camera & Colors -->
+      <!-- Speed, Camera & Turn Physics Controls -->
       <section class="controls-grid three-col">
         <div class="control-group">
           <label for="setup-speed">Max Speed: <strong id="setup-speed-val">60 km/h</strong></label>
@@ -140,13 +150,26 @@
         </div>
 
         <div class="control-group">
-          <label for="setup-zoom">Route Zoom: <strong id="setup-zoom-val">14.0x</strong></label>
+          <label for="setup-zoom">Base Zoom: <strong id="setup-zoom-val">14.0x</strong></label>
           <input type="range" id="setup-zoom" min="9" max="18" step="0.5" value="14" />
         </div>
 
         <div class="control-group">
           <label for="setup-tilt">3D Tilt: <strong id="setup-tilt-val">48°</strong></label>
           <input type="range" id="setup-tilt" min="0" max="65" step="5" value="48" />
+        </div>
+      </section>
+
+      <!-- Turn Dynamics Controls (Balanced Turn Zoom & Braking) -->
+      <section class="controls-grid" style="margin-top:-4px;">
+        <div class="control-group">
+          <label for="setup-turn-zoom">Turn Zoom Pulse: <strong id="setup-turn-zoom-val">40%</strong></label>
+          <input type="range" id="setup-turn-zoom" min="0" max="100" step="10" value="40" />
+        </div>
+
+        <div class="control-group">
+          <label for="setup-turn-slow">Corner Braking Slowdown: <strong id="setup-turn-slow-val">55%</strong></label>
+          <input type="range" id="setup-turn-slow" min="0" max="100" step="10" value="55" />
         </div>
       </section>
 
@@ -203,7 +226,6 @@
           <button type="button" data-clickmode="stop" class="seg-btn">📍 Add Stop on Road</button>
         </div>
 
-        <!-- 3 Child Buttons shown when "Select / Draw Route" is active -->
         <div class="segmented-group compact-seg" id="route-submode-kids" style="border-color: rgba(0,229,255,0.4);">
           <button type="button" data-submode="move" class="seg-btn active">✋ Move Map</button>
           <button type="button" data-submode="tap" class="seg-btn">🛣️ Tap Road</button>
@@ -220,7 +242,6 @@
       </div>
     </div>
 
-    <!-- Main Interactive Satellite Route Map + Side Stops List -->
     <div class="preview-workspace">
       <div class="preview-map-wrap">
         <div id="preview-map-container"></div>
@@ -228,7 +249,6 @@
           ✋ <b>Move Map</b>: मैप खिसकाकर जगह सेट करें, <b>🛣️ Tap Road</b> से बाहरी सड़क चुनें, या <b>✏️ Draw Bypass</b> से मिसिंग गली जोड़ें
         </div>
 
-        <!-- Inline Quick Stop Name Popover when user clicks on route -->
         <div id="quick-stop-popover" class="quick-stop-popover hidden">
           <div class="popover-title">📍 इस स्थान पर स्टॉप जोड़ें</div>
           <small id="popover-auto-km" class="coords-hint">गंतव्य से दूरी: -- km</small>
@@ -311,6 +331,16 @@
           <span>3D Tilt</span>
           <input type="range" id="live-tilt" min="0" max="65" step="5" value="48" />
           <strong id="live-tilt-val">48°</strong>
+        </label>
+        <label class="mini-slider" title="Zoom pulse intensity on major corners">
+          <span>Turn Zoom</span>
+          <input type="range" id="live-turn-zoom" min="0" max="100" step="10" value="40" />
+          <strong id="live-turn-zoom-val">40%</strong>
+        </label>
+        <label class="mini-slider" title="Braking slowdown on corners">
+          <span>Corner Brake</span>
+          <input type="range" id="live-turn-slow" min="0" max="100" step="10" value="55" />
+          <strong id="live-turn-slow-val">55%</strong>
         </label>
         <label class="mini-color">
           <span>Covered</span>
