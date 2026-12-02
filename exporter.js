@@ -85,6 +85,7 @@
     compCtx.fillStyle = isNight ? '#060c18' : '#0f1c14';
     compCtx.fillRect(0, 0, width, height);
     compCtx.drawImage(mapCanvas, 0, 0, width, height);
+    // overlayCanvas already renders compass directions, stops, vehicle, and Bottom-Left Watermark!
     compCtx.drawImage(overlayCanvas, 0, 0, width, height);
     drawHudOnExport(compCtx, width, height);
   }
@@ -212,7 +213,6 @@
     muxer.finalize();
 
     const { buffer } = muxer.target;
-    // Guard against empty/header-only files (like 581 B)
     if (!buffer || buffer.byteLength < 50_000) {
       return false;
     }
@@ -298,7 +298,7 @@
     const boxH = 44 * scale;
     const margin = 12 * scale;
     const x = canvasW - boxW - margin;
-    const y = margin;
+    const y = margin + 12 * scale; // Positioned just below top translucent compass label
 
     c.save();
     c.fillStyle = 'rgba(9, 13, 22, 0.76)';
