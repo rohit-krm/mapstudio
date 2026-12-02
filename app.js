@@ -40,9 +40,12 @@
   let pickerTargetType = 'start';
   let pickerSelectedCoords = { lat: 25.7464, lng: 82.6837 };
   let pickerDetectedName = '';
+  let pickerSuggestionsEl = null;
+  let pickerSearchTimer = null;
 
   const els = {
     setupScreen: document.getElementById('setup-screen'),
+    previewScreen: document.getElementById('route-preview-screen'),
     studioScreen: document.getElementById('studio-screen'),
     startQuery: document.getElementById('start-query'),
     startLabel: document.getElementById('start-label'),
@@ -144,7 +147,7 @@
       els.stopsModeHint.textContent =
         appState.mode === 'train'
           ? '🚆 Train मोड: मुख्य रेलवे स्टेशनों के 1-शब्द हिंदी नाम और दूरी डालें'
-          : '🛣️ Road मोड: हाईवे के मुख्य कस्बों/चौराहों के 1-शब्द हिंदी नाम और दूरी डालें';
+          : '🛣️ Road मोड: अगले स्टेप में सीधे मैप पर क्लिक करके भी स्टॉप जोड़ सकेंगे';
     }
 
     els.haltSecondsWrap.classList.toggle('hidden', appState.stopBehavior !== 'halt');
@@ -197,7 +200,7 @@
     renderStopsList();
   }
 
-  // Reverse geocode coordinates so user sees exact village/locality name inside Map Picker
+  // Reverse geocode coordinates inside Map Pin Picker
   async function updatePickerLocationDetails(lat, lng) {
     pickerSelectedCoords = { lat, lng };
     els.pickerCoordsReadout.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
@@ -249,7 +252,6 @@
     }
   }
 
-  // Interactive Map Pin Picker with Google Hybrid Detailed Village & Road Labels
   function openMapPicker(type) {
     pickerTargetType = type;
     pickerDetectedName = '';
@@ -332,10 +334,6 @@
     }
   }
 
-  // Live Autocomplete + Multi-Source Search inside Map Pin Picker
-  let pickerSuggestionsEl = null;
-  let pickerSearchTimer = null;
-
   function ensurePickerSuggestionsBox() {
     if (pickerSuggestionsEl) return pickerSuggestionsEl;
     const bar = els.pickerSearchInput.parentElement;
@@ -349,7 +347,6 @@
     const results = [];
     const seen = new Set();
 
-    // 1. Photon (fast prefix autocomplete biased to Eastern UP)
     try {
       const pUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(queryText)}&lat=25.75&lon=82.68&limit=6`;
       const pRes = await fetch(pUrl);
@@ -369,7 +366,6 @@
       }
     } catch {}
 
-    // 2. OpenStreetMap Nominatim (great for Indian villages like Mithepar, Damaruwa, Sikrara)
     try {
       const nUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=5&q=${encodeURIComponent(queryText)}`;
       const nRes = await fetch(nUrl);
@@ -441,7 +437,6 @@
     els.btnPickerSearch.disabled = true;
     els.btnPickerSearch.textContent = '⏳...';
     try {
-      // First check if user pasted a Google Maps link or Plus Code
       if (hasSpecialFormat(q)) {
         const res = await fetch('/api/resolve', {
           method: 'POST',
@@ -455,7 +450,6 @@
         }
       }
 
-      // Otherwise search Indian villages/towns directly
       const places = await queryIndianPlaces(q);
       if (places.length > 0) {
         jumpPickerTo(places[0].lat, places[0].lng, 15);
@@ -792,7 +786,7 @@
     els.pasteModal.classList.add('hidden');
   });
 
-  async function computeRouteAndDistance() {
+  async function ensureBothEndpointsResolved() {
     const startText = els.startQuery.value.trim();
     const endText = els.endQuery.value.trim();
 
@@ -808,9 +802,12 @@
       await resolveLocationInput(endText, 'end');
     }
 
-    if (!appState.start.lat || !appState.end.lat) {
-      return false;
-    }
+    return Boolean(appState.start.lat && appState.end.lat);
+  }
+
+  async function computeRouteAndDistance() {
+    const ok = await ensureBothEndpointsResolved();
+    if (!ok) return false;
 
     const startPt = [appState.start.lng, appState.start.lat];
     const endPt = [appState.end.lng, appState.end.lat];
@@ -899,7 +896,7 @@
         showToast(`✨ AI ने ${aiStops.length} हिंदी स्टॉप्स जोड़ दिए हैं!`);
       }
     } catch (err) {
-      showToast(err.message || 'AI quota exceeded — Paste Table का उपयोग करें');
+      showToast(err.message || 'AI quota exceeded — अगले स्टेप में मैप पर क्लिक करके स्टॉप्स जोड़ें');
     } finally {
       els.btnAiStops.disabled = false;
       els.btnAiStops.textContent = origText;
@@ -1016,23 +1013,12 @@
     showToast('Settings reset to default');
   });
 
-  els.btnLaunchStudio.addEventListener('click', async () => {
-    els.btnLaunchStudio.disabled = true;
-    els.btnLaunchStudio.textContent = 'Preparing Route...';
+  function launchVideoStudioWithState(confirmedState) {
+    appState = confirmedState;
+    renderStopsList();
+    saveState();
 
-    const ok = await computeRouteAndDistance();
-    els.btnLaunchStudio.disabled = false;
-    els.btnLaunchStudio.textContent = 'Open Map & Generate Video →';
-
-    if (!ok) return;
-
-    const startDisplay = appState.start.label.trim() || appState.start.query.split(',')[0] || 'Start';
-    const endDisplay = appState.end.label.trim() || appState.end.query.split(',')[0] || 'जौनपुर';
-
-    appState.start.displayLabel = startDisplay;
-    appState.end.displayLabel = endDisplay;
-
-    els.studioHeading.textContent = `${startDisplay} → ${endDisplay}`;
+    els.studioHeading.textContent = `${appState.start.displayLabel} → ${appState.end.displayLabel}`;
 
     els.videoFrame.className = 'video-frame';
     if (appState.ratio === '9:16') els.videoFrame.classList.add('ratio-9-16');
@@ -1050,17 +1036,54 @@
     els.liveBorderColor.value = appState.borderColor;
 
     els.setupScreen.classList.add('hidden');
+    els.previewScreen.classList.add('hidden');
     els.studioScreen.classList.remove('hidden');
 
     if (window.MapEngine) {
       window.MapEngine.init(appState);
     }
+  }
+
+  // Step 1 -> Step 2: Open Interactive Route & Stops Preview
+  els.btnLaunchStudio.addEventListener('click', async () => {
+    els.btnLaunchStudio.disabled = true;
+    els.btnLaunchStudio.textContent = 'Loading Route Map...';
+
+    const ok = await ensureBothEndpointsResolved();
+    els.btnLaunchStudio.disabled = false;
+    els.btnLaunchStudio.textContent = 'Preview Route & Mark Stops →';
+
+    if (!ok) return;
+
+    const startDisplay = appState.start.label.trim() || appState.start.query.split(',')[0] || 'Start';
+    const endDisplay = appState.end.label.trim() || appState.end.query.split(',')[0] || 'जौनपुर';
+
+    appState.start.displayLabel = startDisplay;
+    appState.end.displayLabel = endDisplay;
+
+    els.setupScreen.classList.add('hidden');
+
+    if (window.RoutePreview) {
+      window.RoutePreview.open(appState, (confirmedState) => {
+        launchVideoStudioWithState(confirmedState);
+      });
+    } else {
+      await computeRouteAndDistance();
+      launchVideoStudioWithState(appState);
+    }
   });
 
+  // Back from Step 3 Studio -> Step 2 Route Preview (so user can tweak route/stops easily)
   els.btnBackSetup.addEventListener('click', () => {
     if (window.MapEngine) window.MapEngine.pause();
     els.studioScreen.classList.add('hidden');
-    els.setupScreen.classList.remove('hidden');
+    if (window.RoutePreview) {
+      window.RoutePreview.open(appState, (confirmedState) => {
+        launchVideoStudioWithState(confirmedState);
+      });
+    } else {
+      els.setupScreen.classList.remove('hidden');
+    }
   });
 
   els.btnPlayPause.addEventListener('click', () => {
