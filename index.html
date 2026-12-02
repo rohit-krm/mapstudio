@@ -30,11 +30,8 @@
             <label for="start-query">1. Starting Location</label>
             <button type="button" id="btn-pick-start" class="btn-pick-pin" title="Pick exact pin on map">📍 Pick on Map</button>
           </div>
-          <div class="autocomplete-wrap">
-            <input type="text" id="start-query" placeholder="गाँव, शहर, Plus Code या Google Maps लिंक..." autocomplete="off" />
-            <div id="start-suggestions" class="suggestions-list hidden"></div>
-          </div>
-          <input type="text" id="start-label" class="label-input" placeholder="वीडियो में दिखने वाला नाम — जैसे: डमरुआ" />
+          <input type="text" id="start-query" placeholder="Google Maps लिंक, Plus Code या शहर/गाँव का नाम..." autocomplete="off" />
+          <input type="text" id="start-label" class="label-input" placeholder="वीडियो में दिखने वाला नाम — जैसे: मिठेपार" />
           <small id="start-coords-status" class="coords-hint">Location not set</small>
         </div>
 
@@ -50,10 +47,7 @@
               <button type="button" id="btn-pick-end" class="btn-pick-pin" title="Pick exact pin on map">📍 Pick</button>
             </div>
           </div>
-          <div class="autocomplete-wrap">
-            <input type="text" id="end-query" value="Jaunpur, Uttar Pradesh" placeholder="गंतव्य शहर, Plus Code या Google Maps लिंक..." autocomplete="off" />
-            <div id="end-suggestions" class="suggestions-list hidden"></div>
-          </div>
+          <input type="text" id="end-query" value="Jaunpur, Uttar Pradesh" placeholder="Google Maps लिंक, Plus Code या गंतव्य नाम..." autocomplete="off" />
           <input type="text" id="end-label" class="label-input" value="जौनपुर" placeholder="वीडियो में दिखने वाला नाम — जैसे: जौनपुर" />
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
             <small id="end-coords-status" class="coords-hint">25.7464, 82.6837</small>
@@ -385,7 +379,7 @@
       <div class="picker-header">
         <div>
           <h3 id="picker-modal-title">📍 Pick Exact Location on Map</h3>
-          <p class="sub-hint" id="picker-place-name">मैप पर क्लिक करें या पिन को ड्रैग करें — गाँव और सड़कों के नाम ज़ूम करने पर दिखेंगे</p>
+          <p class="sub-hint" id="picker-place-name">नज़दीकी कस्बा/बाज़ार खोजें या Google Maps लिंक पेस्ट करें, फिर पिन ड्रैग करके सटीक जगह लॉक करें</p>
         </div>
         <div class="picker-top-controls">
           <div class="segmented-group compact-seg" id="picker-layer-selector">
@@ -397,7 +391,7 @@
       </div>
 
       <div class="picker-search-bar">
-        <input type="text" id="picker-search-input" placeholder="गाँव, मंदिर या बाज़ार खोजें (जैसे: डमरुआ, मीठेपार, सिकरारा)..." autocomplete="off" />
+        <input type="text" id="picker-search-input" placeholder="कस्बा/बाज़ार (जैसे: सिकरारा, मछलीशहर) या Google Maps लिंक पेस्ट करके Find दबाएं..." autocomplete="off" />
         <button type="button" id="btn-picker-search" class="btn-secondary">🔍 Find</button>
       </div>
 
@@ -429,7 +423,7 @@
   <script src="https://unpkg.com/@turf/turf@7.1.0/turf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
   <script src="./api-client.js"></script>
-  <script src="./place-search.js"></script>
+  <script src="./location-picker.js"></script>
   <script src="./vehicle-sprites.js"></script>
   <script src="./route-kinematics.js"></script>
   <script src="./route-preview.js"></script>
