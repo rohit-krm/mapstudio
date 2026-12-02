@@ -15,34 +15,38 @@
     c.shadowColor = '#ff1e1e';
     c.shadowBlur = 16;
     c.fillStyle = '#ff2a2a';
-    c.fillRect(leftX, rearY, width, 3.2);
-    c.fillRect(rightX, rearY, width, 3.2);
+    c.fillRect(leftX, rearY, width, 3.4);
+    c.fillRect(rightX, rearY, width, 3.4);
 
-    const rearGlow = c.createRadialGradient(0, rearY + 6, 1, 0, rearY + 6, 20);
-    rearGlow.addColorStop(0, 'rgba(239, 68, 68, 0.72)');
+    const rearGlow = c.createRadialGradient(0, rearY + 6, 1, 0, rearY + 6, 22);
+    rearGlow.addColorStop(0, 'rgba(239, 68, 68, 0.78)');
     rearGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
     c.fillStyle = rearGlow;
     c.beginPath();
-    c.arc(0, rearY + 6, 20, 0, Math.PI * 2);
+    c.arc(0, rearY + 6, 22, 0, Math.PI * 2);
     c.fill();
     c.restore();
   }
 
-  // Car with Front Steering Wheels + Cornering Body Roll + 3D Tilt Perspective
+  // 2.5D Isometric Car: Extrudes rear bumper, side skirts & raised roof cabin as 3D Tilt increases
   function drawCarSprite(c, opts) {
     const { phase, isMoving, isBraking, isNight, steerAngle = 0, pitch = 45 } = opts;
+    const tiltFactor = Math.max(0, Math.min(1, pitch / 65)); // 0 (flat 2D) -> 1 (deep 3D tilt)
+    const bodyHeightZ = tiltFactor * 7.5; // Apparent 3D vertical height of car body
+    const roofHeightZ = tiltFactor * 5.0; // Extra height of passenger cabin roof
+    const tiltSquash = 1 - tiltFactor * 0.16;
+
     const vibX = isMoving ? Math.sin(phase * 14) * 0.2 : 0;
-    const bodyShiftX = steerAngle * 4.5; // Realistic lateral body roll during turns
-    const tiltSquash = 1 - (pitch / 65) * 0.14; // Subtle 3D perspective foreshortening
+    const bodyShiftX = steerAngle * 4.5;
 
     c.save();
     c.scale(1, tiltSquash);
     c.translate(vibX, 0);
 
-    // 1. Headlight Beams
-    const beamLen = isNight ? -92 : -56;
+    // 1. Headlight Beams on Ground
+    const beamLen = isNight ? -94 : -58;
     const beamSpread = isNight ? 28 : 18;
-    const beamAlpha = isNight ? 0.84 : 0.48;
+    const beamAlpha = isNight ? 0.85 : 0.48;
     const beamGrad = c.createLinearGradient(0, -21, 0, beamLen);
     beamGrad.addColorStop(0, `rgba(254, 249, 195, ${beamAlpha})`);
     beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
@@ -55,13 +59,18 @@
     c.closePath();
     c.fill();
 
-    // 2. Front Steering Wheels + Rear Fixed Wheels with Rolling Treads
+    // 2. Ground Contact Drop Shadow
+    c.fillStyle = 'rgba(0, 0, 0, 0.52)';
+    roundRect(c, -11.5 - bodyShiftX * 0.4, -20 + tiltFactor * 3, 23, 44, 7);
+    c.fill();
+
+    // 3. Front Steering Wheels + Rear Wheels with Rolling Treads
     const treadY = (phase * 14) % 6;
     const wheels = [
-      { x: -10.8, y: -11, front: true },
-      { x: 10.8, y: -11, front: true },
-      { x: -10.8, y: 11, front: false },
-      { x: 10.8, y: 11, front: false }
+      { x: -11, y: -11, front: true },
+      { x: 11, y: -11, front: true },
+      { x: -11, y: 11, front: false },
+      { x: 11, y: 11, front: false }
     ];
 
     wheels.forEach((w) => {
@@ -69,32 +78,37 @@
       c.translate(w.x, w.y);
       if (w.front) c.rotate(steerAngle * 0.65);
       c.fillStyle = '#090d16';
-      roundRect(c, -2.1, -4.5, 4.2, 9, 1.6);
+      roundRect(c, -2.3, -4.8, 4.6, 9.6, 1.8);
       c.fill();
       c.fillStyle = '#64748b';
       c.fillRect(-1.5, -3.5 + treadY, 3, 1.5);
       c.restore();
     });
 
-    // 3. Ground Shadow (offset slightly opposite to body roll)
-    c.fillStyle = 'rgba(0, 0, 0, 0.45)';
-    roundRect(c, -9.5 - bodyShiftX * 0.5, -20, 21, 42, 6.5);
-    c.fill();
+    // 4. 3D Lower Chassis Skirt & Rear Bumper Depth (visible when tilted)
+    if (bodyHeightZ > 0.5) {
+      c.fillStyle = '#64748b';
+      roundRect(c, -10.5 + bodyShiftX * 0.7, -21 + bodyHeightZ * 0.35, 21, 42, 6.5);
+      c.fill();
+      c.strokeStyle = '#334155';
+      c.lineWidth = 1;
+      c.stroke();
+    }
 
-    // Shift upper chassis slightly for cornering suspension roll
-    c.translate(bodyShiftX, 0);
+    // Shift upper body upward in screen-Y to create true 3D elevation
+    c.translate(bodyShiftX, -bodyHeightZ * 0.55);
 
     // Side Mirrors
     c.fillStyle = '#e2e8f0';
-    roundRect(c, -13, -9, 3.5, 2.5, 1);
+    roundRect(c, -13.2, -9, 3.6, 2.6, 1);
     c.fill();
-    roundRect(c, 9.5, -9, 3.5, 2.5, 1);
+    roundRect(c, 9.6, -9, 3.6, 2.6, 1);
     c.fill();
 
-    // Metallic Body
+    // Main Upper Body Shell
     const bodyGrad = c.createLinearGradient(-10, -21, 10, 21);
     bodyGrad.addColorStop(0, '#ffffff');
-    bodyGrad.addColorStop(0.5, '#f1f5f9');
+    bodyGrad.addColorStop(0.55, '#f1f5f9');
     bodyGrad.addColorStop(1, '#cbd5e1');
     c.fillStyle = bodyGrad;
     roundRect(c, -10.5, -21, 21, 42, 6.5);
@@ -103,57 +117,74 @@
     c.strokeStyle = '#475569';
     c.stroke();
 
-    // Front Windshield
+    // Headlights
+    c.fillStyle = '#fef08a';
+    c.fillRect(-8.5, -20.8, 4.5, 2.2);
+    c.fillRect(4, -20.8, 4.5, 2.2);
+
+    // Rear Brake Lights on Rear Bumper Face
+    drawBrakeGlow(c, -9, 4, 18.4, 5, isBraking);
+
+    // 5. Elevated 3D Cabin Greenhouse (Windshields + Raised Roof)
+    c.save();
+    c.translate(bodyShiftX * 0.35, -roofHeightZ * 0.55);
+
+    // Front Windshield (sloped)
     c.fillStyle = '#0f172a';
     c.beginPath();
-    c.moveTo(-8, -11);
-    c.lineTo(8, -11);
+    c.moveTo(-8.2, -11.5);
+    c.lineTo(8.2, -11.5);
     c.lineTo(7, -4);
     c.lineTo(-7, -4);
     c.closePath();
     c.fill();
 
-    // Roof & Sunroof
-    c.fillStyle = '#e2e8f0';
-    roundRect(c, -7.2, -3, 14.4, 12, 2.5);
-    c.fill();
-    c.fillStyle = '#1e293b';
-    roundRect(c, -5, -1.5, 10, 5.5, 1.5);
-    c.fill();
-
-    // Rear Windshield
-    c.fillStyle = '#0f172a';
+    // Rear Glass (sloped)
     c.beginPath();
-    c.moveTo(-7, 10);
-    c.lineTo(7, 10);
-    c.lineTo(8, 15.5);
-    c.lineTo(-8, 15.5);
+    c.moveTo(-7, 9.5);
+    c.lineTo(7, 9.5);
+    c.lineTo(8.2, 16);
+    c.lineTo(-8.2, 16);
     c.closePath();
     c.fill();
 
-    // Headlights
-    c.fillStyle = '#fef08a';
-    c.fillRect(-8.5, -20.8, 4.5, 2);
-    c.fillRect(4, -20.8, 4.5, 2);
+    // Side Windows
+    c.fillStyle = '#1e293b';
+    c.fillRect(-8.6, -9, 1.5, 22);
+    c.fillRect(7.1, -9, 1.5, 22);
 
-    // Brake Lights
-    drawBrakeGlow(c, -9, 4, 18.8, 5, isBraking);
+    // Roof Panel + Sunroof
+    c.fillStyle = '#f8fafc';
+    roundRect(c, -7.2, -4, 14.4, 13.5, 2.8);
+    c.fill();
+    c.strokeStyle = '#94a3b8';
+    c.lineWidth = 0.9;
+    c.stroke();
+
+    c.fillStyle = '#0f172a';
+    roundRect(c, -5, -2, 10, 5.5, 1.5);
+    c.fill();
+
+    c.restore();
     c.restore();
   }
 
-  // Bus with Front Steering Wheels + Realistic Cornering Body Sway + Rotating Dual Rear Tires
+  // 2.5D Isometric Touring Bus with Tall 3D Sidewall, AC Pods & Steering Front Wheels
   function drawBusSprite(c, opts) {
     const { phase, isMoving, isBraking, isNight, steerAngle = 0, pitch = 45 } = opts;
+    const tiltFactor = Math.max(0, Math.min(1, pitch / 65));
+    const busHeightZ = tiltFactor * 11; // Buses are taller in 3D!
+    const tiltSquash = 1 - tiltFactor * 0.16;
+
     const vibX = isMoving ? Math.sin(phase * 12) * 0.2 : 0;
     const bodyRoll = steerAngle * 5.5;
-    const tiltSquash = 1 - (pitch / 65) * 0.14;
 
     c.save();
     c.scale(1, tiltSquash);
     c.translate(vibX, 0);
 
     // Headlight Beams
-    const beamLen = isNight ? -105 : -68;
+    const beamLen = isNight ? -106 : -68;
     const beamSpread = isNight ? 32 : 22;
     const beamAlpha = isNight ? 0.85 : 0.48;
     const beamGrad = c.createLinearGradient(0, -32, 0, beamLen);
@@ -168,15 +199,20 @@
     c.closePath();
     c.fill();
 
-    // 6 Wheels (Front Steerable + Dual Rear)
+    // Ground Shadow
+    c.fillStyle = 'rgba(0, 0, 0, 0.52)';
+    roundRect(c, -13.5 - bodyRoll * 0.4, -31 + tiltFactor * 4, 27, 66, 6.5);
+    c.fill();
+
+    // 6 Wheels
     const treadY = (phase * 14) % 5;
     const wheels = [
-      { x: -12.5, y: -19, front: true },
-      { x: 12.5, y: -19, front: true },
-      { x: -12.5, y: 15, front: false },
-      { x: 12.5, y: 15, front: false },
-      { x: -12.5, y: 24, front: false },
-      { x: 12.5, y: 24, front: false }
+      { x: -12.6, y: -19, front: true },
+      { x: 12.6, y: -19, front: true },
+      { x: -12.6, y: 15, front: false },
+      { x: 12.6, y: 15, front: false },
+      { x: -12.6, y: 24, front: false },
+      { x: 12.6, y: 24, front: false }
     ];
 
     wheels.forEach((w) => {
@@ -184,22 +220,23 @@
       c.translate(w.x, w.y);
       if (w.front) c.rotate(steerAngle * 0.6);
       c.fillStyle = '#090d16';
-      roundRect(c, -2.2, -4.2, 4.4, 8.4, 1.5);
+      roundRect(c, -2.3, -4.4, 4.6, 8.8, 1.6);
       c.fill();
       c.fillStyle = '#64748b';
       c.fillRect(-1.5, -3.2 + treadY, 3, 1.4);
       c.restore();
     });
 
-    // Ground Shadow
-    c.fillStyle = 'rgba(0, 0, 0, 0.48)';
-    roundRect(c, -11.5 - bodyRoll * 0.45, -31, 25, 64, 6);
-    c.fill();
+    // 3D Lower Body & Rear Wall Extrusion
+    if (busHeightZ > 0.5) {
+      c.fillStyle = '#475569';
+      roundRect(c, -12.5 + bodyRoll * 0.7, -32 + busHeightZ * 0.35, 25, 64, 6);
+      c.fill();
+    }
 
-    // Apply Cornering Suspension Sway
-    c.translate(bodyRoll, 0);
+    // Elevate Roof Deck in 3D
+    c.translate(bodyRoll, -busHeightZ * 0.55);
 
-    // Bus Body
     c.fillStyle = '#f8fafc';
     roundRect(c, -12.5, -32, 25, 64, 6);
     c.fill();
@@ -207,7 +244,7 @@
     c.strokeStyle = '#334155';
     c.stroke();
 
-    // Side Orange Touring Stripes
+    // Side Touring Stripes
     c.fillStyle = '#f97316';
     c.fillRect(-12, -22, 2.5, 48);
     c.fillRect(9.5, -22, 2.5, 48);
@@ -217,14 +254,17 @@
     roundRect(c, -10.5, -29.5, 21, 7.5, 2.5);
     c.fill();
 
-    // Roof AC Pods
+    // Raised 3D Roof AC Pods
+    c.save();
+    c.translate(0, -tiltFactor * 2.2);
     c.fillStyle = '#cbd5e1';
     roundRect(c, -7, -14, 14, 13, 2.5);
     c.fill();
     roundRect(c, -7, 6, 14, 13, 2.5);
     c.fill();
+    c.restore();
 
-    // Rear Glass
+    // Rear Window
     c.fillStyle = '#0f172a';
     roundRect(c, -9.5, 26, 19, 3.5, 1.5);
     c.fill();
@@ -241,7 +281,9 @@
 
   function drawTrainSprite(c, opts) {
     const { phase, isNight, pitch = 45 } = opts;
-    const tiltSquash = 1 - (pitch / 65) * 0.14;
+    const tiltFactor = Math.max(0, Math.min(1, pitch / 65));
+    const trainHeightZ = tiltFactor * 9.5;
+    const tiltSquash = 1 - tiltFactor * 0.16;
 
     c.save();
     c.scale(1, tiltSquash);
@@ -259,6 +301,14 @@
     c.lineTo(6, -36);
     c.closePath();
     c.fill();
+
+    if (trainHeightZ > 0.5) {
+      c.fillStyle = '#1e293b';
+      roundRect(c, -9.5, -36 + trainHeightZ * 0.35, 19, 72, 7.5);
+      c.fill();
+    }
+
+    c.translate(0, -trainHeightZ * 0.5);
 
     c.fillStyle = '#f8fafc';
     roundRect(c, -9.5, -36, 19, 72, 7.5);
@@ -292,10 +342,12 @@
   }
 
   function drawBikeSprite(c, opts) {
-    const { phase, isMoving, isBraking, isNight, steerAngle = 0 } = opts;
+    const { phase, isMoving, isBraking, isNight, steerAngle = 0, pitch = 45 } = opts;
+    const tiltFactor = Math.max(0, Math.min(1, pitch / 65));
     const lean = steerAngle * 0.45 + (isMoving ? Math.sin(phase * 6) * 0.03 : 0);
 
     c.save();
+    c.scale(1, 1 - tiltFactor * 0.14);
     c.rotate(lean);
 
     const beamLen = isNight ? -85 : -54;
@@ -312,8 +364,8 @@
     c.closePath();
     c.fill();
 
-    c.fillStyle = 'rgba(0, 0, 0, 0.42)';
-    roundRect(c, -6, -18, 14, 38, 6);
+    c.fillStyle = 'rgba(0, 0, 0, 0.46)';
+    roundRect(c, -6, -18 + tiltFactor * 2, 14, 38, 6);
     c.fill();
 
     const treadY = (phase * 16) % 7;
@@ -326,6 +378,8 @@
     c.fillStyle = '#64748b';
     c.fillRect(-2.4, -20 + treadY, 4.8, 1.6);
     c.fillRect(-2.4, 11 + treadY, 4.8, 1.6);
+
+    c.translate(0, -tiltFactor * 3.5);
 
     c.strokeStyle = '#cbd5e1';
     c.lineWidth = 3;
@@ -355,7 +409,7 @@
     c.stroke();
 
     c.beginPath();
-    c.arc(0, 0, 6.2, 0, Math.PI * 2);
+    c.arc(0, -tiltFactor * 1.5, 6.2, 0, Math.PI * 2);
     c.fillStyle = '#ffffff';
     c.fill();
     c.strokeStyle = '#0f172a';
@@ -363,7 +417,7 @@
     c.stroke();
 
     c.beginPath();
-    c.arc(0, -1.5, 5, Math.PI * 1.15, Math.PI * 1.85);
+    c.arc(0, -1.5 - tiltFactor * 1.5, 5, Math.PI * 1.15, Math.PI * 1.85);
     c.strokeStyle = '#0284c7';
     c.lineWidth = 2.5;
     c.stroke();
