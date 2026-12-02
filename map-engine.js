@@ -3,6 +3,7 @@
   let state = null;
   let rafId = null;
   let isPlaying = false;
+  let isExportControlled = false;
   let progress = 0;
   let lastTimestamp = null;
   let routeLine = null;
@@ -121,6 +122,7 @@
     state = newState;
     progress = 0;
     lastTimestamp = null;
+    isExportControlled = false;
     smoothedScreenAngle = null;
     smoothedSteer = 0;
     smoothedZoom = null;
@@ -154,7 +156,7 @@
       pitch: initialPitch,
       bearing: 0,
       fadeDuration: 0,
-      maxTileCacheSize: 400,
+      maxTileCacheSize: 500,
       preserveDrawingBuffer: true,
       antialias: true,
       interactive: false
@@ -349,70 +351,85 @@
   }
 
   window.addEventListener('resize', () => {
+    if (isExportControlled) return;
     if (map) map.resize();
     resizeOverlay();
   });
+
+  // Core simulation step used by both live playback and deterministic 60fps MP4 export
+  function advanceSimulation(dt) {
+    if (!state || !routeLine) return true;
+
+    const introShare = state.earthZoomIn ? 0.15 : 0;
+    const outroShare = state.earthZoomOut ? 0.13 : 0;
+    const travelShare = 1 - introShare - outroShare;
+
+    const safeSpeed = Math.max(5, Number(state.maxSpeed) || 60);
+    const baseTravelSec = Math.max(7, Math.min(75, (60 / safeSpeed) * 14));
+    const totalDuration = baseTravelSec / travelShare;
+
+    if (progress > introShare && progress < 1 - outroShare) {
+      const travelFrac = (progress - introShare) / travelShare;
+
+      if (state.mode !== 'flight' && state.stopBehavior === 'halt') {
+        if (activeHaltStopIdx !== -1) {
+          haltRemainingSec -= dt;
+          if (haltRemainingSec <= 0) {
+            completedHaltIndices.add(activeHaltStopIdx);
+            activeHaltStopIdx = -1;
+            haltRemainingSec = 0;
+          }
+        } else {
+          for (let i = 0; i < computedStops.length; i++) {
+            if (!completedHaltIndices.has(i) && Math.abs(travelFrac - computedStops[i].fraction) < 0.005) {
+              activeHaltStopIdx = i;
+              haltRemainingSec = Math.max(0.5, Math.min(5, Number(state.haltSeconds) || 1.5));
+              progress = introShare + computedStops[i].fraction * travelShare;
+              break;
+            }
+          }
+        }
+      }
+
+      if (activeHaltStopIdx === -1) {
+        const kin = window.RouteKinematics.evaluateKinematics({
+          travelFrac,
+          state,
+          computedStops,
+          sharpTurns,
+          activeHaltStopIdx
+        });
+        const stepScale = Math.max(0.16, kin.factor);
+        progress += (dt / totalDuration) * stepScale;
+      }
+    } else {
+      progress += dt / totalDuration;
+    }
+
+    if (progress >= 1) {
+      progress = 1;
+      renderFrame(1);
+      return true;
+    }
+
+    renderFrame(progress);
+    return false;
+  }
 
   function startLoop() {
     if (rafId) cancelAnimationFrame(rafId);
 
     function tick(ts) {
+      if (isExportControlled) return;
       if (!lastTimestamp) lastTimestamp = ts;
       const dt = Math.min(0.05, (ts - lastTimestamp) / 1000);
       lastTimestamp = ts;
 
       if (isPlaying && state && routeLine) {
-        const introShare = state.earthZoomIn ? 0.15 : 0;
-        const outroShare = state.earthZoomOut ? 0.13 : 0;
-        const travelShare = 1 - introShare - outroShare;
-
-        const safeSpeed = Math.max(5, state.maxSpeed);
-        const baseTravelSec = Math.max(7, Math.min(75, (60 / safeSpeed) * 14));
-        const totalDuration = baseTravelSec / travelShare;
-
-        if (progress > introShare && progress < 1 - outroShare) {
-          const travelFrac = (progress - introShare) / travelShare;
-
-          if (state.mode !== 'flight' && state.stopBehavior === 'halt') {
-            if (activeHaltStopIdx !== -1) {
-              haltRemainingSec -= dt;
-              if (haltRemainingSec <= 0) {
-                completedHaltIndices.add(activeHaltStopIdx);
-                activeHaltStopIdx = -1;
-                haltRemainingSec = 0;
-              }
-            } else {
-              for (let i = 0; i < computedStops.length; i++) {
-                if (!completedHaltIndices.has(i) && Math.abs(travelFrac - computedStops[i].fraction) < 0.005) {
-                  activeHaltStopIdx = i;
-                  haltRemainingSec = Math.max(0.5, Math.min(5, Number(state.haltSeconds) || 1.5));
-                  progress = introShare + computedStops[i].fraction * travelShare;
-                  break;
-                }
-              }
-            }
-          }
-
-          if (activeHaltStopIdx === -1) {
-            const kin = window.RouteKinematics.evaluateKinematics({
-              travelFrac,
-              state,
-              computedStops,
-              sharpTurns,
-              activeHaltStopIdx
-            });
-            const stepScale = Math.max(0.16, kin.factor);
-            progress += (dt / totalDuration) * stepScale;
-          }
-        } else {
-          progress += dt / totalDuration;
-        }
-
-        if (progress >= 1) {
-          progress = 1;
+        const finished = advanceSimulation(dt);
+        if (finished) {
           isPlaying = false;
           document.getElementById('btn-play-pause').textContent = '▶';
-          renderFrame(1);
           if (typeof onCompleteCallback === 'function') {
             const cb = onCompleteCallback;
             onCompleteCallback = null;
@@ -420,9 +437,10 @@
           }
           return;
         }
+      } else {
+        renderFrame(progress);
       }
 
-      renderFrame(progress);
       rafId = requestAnimationFrame(tick);
     }
 
@@ -514,6 +532,11 @@
       const sliced = turf.lineSliceAlong(routeLine, 0, coveredKm, { units: 'kilometers' });
       const activeSrc = map.getSource('active-route');
       if (activeSrc) activeSrc.setData(sliced);
+    } else {
+      const activeSrc = map.getSource('active-route');
+      if (activeSrc) {
+        activeSrc.setData(turf.lineString([state.routeCoords[0], state.routeCoords[0]]));
+      }
     }
 
     map.jumpTo({
@@ -578,8 +601,10 @@
     camZoom,
     camPitch
   ) {
-    const w = overlayCanvas.clientWidth;
-    const h = overlayCanvas.clientHeight;
+    // Use logical CSS coordinate dimensions of the map container
+    const mapContainer = document.getElementById('map-container');
+    const w = mapContainer ? mapContainer.clientWidth : overlayCanvas.clientWidth;
+    const h = mapContainer ? mapContainer.clientHeight : overlayCanvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
 
     const isNight = state.theme === 'night';
@@ -907,6 +932,66 @@
     startLoop();
   }
 
+  // Deterministic frame-by-frame export controller (guarantees exact speed/timing & HD resolution)
+  function startDeterministicExport(outWidth, outHeight, dprScale) {
+    isExportControlled = true;
+    isPlaying = false;
+    if (rafId) cancelAnimationFrame(rafId);
+
+    progress = 0;
+    lastTimestamp = null;
+    smoothedScreenAngle = null;
+    smoothedSteer = 0;
+    smoothedZoom = null;
+    smoothedPitch = null;
+    wheelPhase = 0;
+    activeHaltStopIdx = -1;
+    haltRemainingSec = 0;
+    completedHaltIndices.clear();
+
+    const frameContainer = document.getElementById('video-frame-container');
+    if (frameContainer) {
+      frameContainer.style.width = `${Math.round(outWidth / dprScale)}px`;
+      frameContainer.style.height = `${Math.round(outHeight / dprScale)}px`;
+      frameContainer.style.maxHeight = 'none';
+      frameContainer.style.maxWidth = 'none';
+    }
+
+    if (map) {
+      map.setPixelRatio(dprScale);
+      map.resize();
+    }
+
+    overlayCanvas.width = outWidth;
+    overlayCanvas.height = outHeight;
+    ctx.setTransform(dprScale, 0, 0, dprScale, 0, 0);
+
+    renderFrame(0);
+  }
+
+  function stepDeterministicFrame(dt) {
+    const done = advanceSimulation(dt);
+    return { done, progress };
+  }
+
+  function finishDeterministicExport() {
+    isExportControlled = false;
+    const frameContainer = document.getElementById('video-frame-container');
+    if (frameContainer) {
+      frameContainer.style.width = '';
+      frameContainer.style.height = '';
+      frameContainer.style.maxHeight = '';
+      frameContainer.style.maxWidth = '';
+    }
+
+    if (map) {
+      map.setPixelRatio(window.devicePixelRatio || 1);
+      map.resize();
+    }
+    resizeOverlay();
+    renderFrame(progress);
+  }
+
   function seek(norm) {
     progress = Math.max(0, Math.min(1, norm));
     activeHaltStopIdx = -1;
@@ -968,6 +1053,9 @@
     replay,
     seek,
     updateConfig,
+    startDeterministicExport,
+    stepDeterministicFrame,
+    finishDeterministicExport,
     getMapInstance: () => map,
     getOverlayCanvas: () => overlayCanvas
   };
