@@ -6,7 +6,8 @@
   let stopMarkers = [];
   let startMarker = null;
   let endMarker = null;
-  let clickMode = 'via'; // 'via' | 'stop'
+  let clickMode = 'route';   // 'route' | 'stop'
+  let routingType = 'auto';  // 'auto' (OSRM) | 'draw' (Direct Point-to-Point without loops)
   let altRoutes = [];
   let activeRouteIdx = 0;
   let pendingStopDraft = null;
@@ -16,6 +17,7 @@
     screen: document.getElementById('route-preview-screen'),
     title: document.getElementById('preview-route-title'),
     distPill: document.getElementById('preview-dist-pill'),
+    routingEngineWrap: document.getElementById('routing-engine-wrap'),
     altRoutesBar: document.getElementById('alt-routes-bar'),
     helperBanner: document.getElementById('preview-helper-banner'),
     btnUndoVia: document.getElementById('btn-undo-via'),
@@ -61,24 +63,24 @@
     viaWaypoints = [];
     altRoutes = [];
     activeRouteIdx = 0;
-    clickMode = 'via';
+    clickMode = 'route';
+    routingType = 'auto';
     pendingStopDraft = null;
 
     els.title.textContent = `${state.start.displayLabel} → ${state.end.displayLabel}`;
     els.popover.classList.add('hidden');
-    updateClickModeUI();
+    updateToolbarUI();
 
     els.screen.classList.remove('hidden');
 
     const startPt = [state.start.lng, state.start.lat];
-    const endPt = [state.end.lng, state.end.lat];
 
     if (!previewMap) {
       previewMap = new maplibregl.Map({
         container: 'preview-map-container',
         style: getPreviewMapStyle(),
         center: startPt,
-        zoom: 12
+        zoom: 13
       });
 
       previewMap.addControl(new maplibregl.NavigationControl(), 'top-right');
@@ -110,7 +112,6 @@
       data: { type: 'FeatureCollection', features: [] }
     });
 
-    // Alternative unselected routes (dimmed dashed gray/blue)
     previewMap.addLayer({
       id: 'preview-alt-line',
       type: 'line',
@@ -124,7 +125,6 @@
       }
     });
 
-    // Selected active route casing
     previewMap.addLayer({
       id: 'preview-selected-casing',
       type: 'line',
@@ -137,7 +137,6 @@
       }
     });
 
-    // Selected active route bright cyan/green line
     previewMap.addLayer({
       id: 'preview-selected-line',
       type: 'line',
@@ -157,6 +156,7 @@
     const startPt = [state.start.lng, state.start.lat];
     const endPt = [state.end.lng, state.end.lat];
 
+    // Flight mode
     if (state.mode === 'flight') {
       const line = turf.greatCircle(turf.point(startPt), turf.point(endPt), { npoints: 180 });
       const distKm = turf.length(line, { units: 'kilometers' });
@@ -166,8 +166,20 @@
       return;
     }
 
-    const profile = state.mode === 'bike' ? 'bike' : 'driving';
     const allPoints = [startPt, ...viaWaypoints.map((w) => [w.lng, w.lat]), endPt];
+
+    // Direct Freehand Draw Mode (No OSRM loops / jalebi — connects clicked points directly along village road)
+    if (routingType === 'draw') {
+      const directLine = turf.lineString(allPoints);
+      const distKm = turf.length(directLine, { units: 'kilometers' });
+      altRoutes = [{ coords: allPoints, distanceKm: distKm, label: 'Custom Drawn Path' }];
+      activeRouteIdx = 0;
+      applySelectedRoute(0, fitCamera);
+      return;
+    }
+
+    // Auto Road Mode (OSRM)
+    const profile = state.mode === 'bike' ? 'bike' : 'driving';
     const coordParam = allPoints.map((p) => `${p[0]},${p[1]}`).join(';');
     const allowAlternatives = viaWaypoints.length === 0 ? 'true' : 'false';
     const url = `https://router.project-osrm.org/route/v1/${profile}/${coordParam}?overview=full&geometries=geojson&alternatives=${allowAlternatives}`;
@@ -182,7 +194,7 @@
         altRoutes = data.routes.map((r, idx) => ({
           coords: r.geometry.coordinates,
           distanceKm: r.distance / 1000,
-          label: viaWaypoints.length > 0 ? 'Custom Route' : `Route ${idx + 1}`
+          label: viaWaypoints.length > 0 ? 'Custom Road' : `Route ${idx + 1}`
         }));
         activeRouteIdx = 0;
         applySelectedRoute(0, fitCamera);
@@ -192,12 +204,52 @@
       console.warn('Preview route fetch error:', err);
     }
 
-    // Fallback straight segments through waypoints
     const fallbackLine = turf.lineString(allPoints);
     const distKm = turf.length(fallbackLine, { units: 'kilometers' });
     altRoutes = [{ coords: allPoints, distanceKm: distKm, label: 'Direct Path' }];
     activeRouteIdx = 0;
     applySelectedRoute(0, fitCamera);
+  }
+
+  // Automatically remove stops that no longer lie on the newly selected/drawn route (> 150m away)
+  // and recalculate kmFromDest for stops that still sit on the route!
+  function pruneAndSyncStopsWithRoute(coords) {
+    if (!state || !Array.isArray(state.stops) || state.stops.length === 0 || coords.length < 2) {
+      return;
+    }
+
+    const line = turf.lineString(coords);
+    const totalLen = turf.length(line, { units: 'kilometers' });
+    const maxToleranceKm = 0.15; // 150 meters tolerance from route centerline
+
+    const keptStops = [];
+    for (const stop of state.stops) {
+      if (!stop.name || !stop.name.trim()) continue;
+
+      // If stop has saved GPS coordinates (from map click), check distance to new route
+      if (Number.isFinite(stop.lat) && Number.isFinite(stop.lng)) {
+        const pt = turf.point([stop.lng, stop.lat]);
+        const snapped = turf.nearestPointOnLine(line, pt, { units: 'kilometers' });
+        const distOffRouteKm = snapped.properties.dist ?? 999;
+
+        if (distOffRouteKm <= maxToleranceKm) {
+          const distFromStart = snapped.properties.location || 0;
+          const updatedKmFromDest = Math.max(0.2, Math.round((totalLen - distFromStart) * 10) / 10);
+          keptStops.push({
+            ...stop,
+            kmFromDest: updatedKmFromDest
+          });
+        }
+      } else {
+        // Legacy manual/AI stop without lat/lng: keep if within total distance
+        if (Number(stop.kmFromDest) > 0 && Number(stop.kmFromDest) < totalLen) {
+          keptStops.push(stop);
+        }
+      }
+    }
+
+    keptStops.sort((a, b) => (Number(b.kmFromDest) || 0) - (Number(a.kmFromDest) || 0));
+    state.stops = keptStops;
   }
 
   function applySelectedRoute(idx, fitCamera = false) {
@@ -207,6 +259,9 @@
 
     state.routeCoords = chosen.coords;
     state.totalDistanceKm = chosen.distanceKm;
+
+    // Auto-remove off-route stops & update distances on the new route
+    pruneAndSyncStopsWithRoute(chosen.coords);
 
     els.distPill.textContent = `कुल दूरी: ${Math.round(chosen.distanceKm)} km`;
     renderAltRouteChips();
@@ -228,7 +283,7 @@
 
   function renderAltRouteChips() {
     els.altRoutesBar.innerHTML = '';
-    if (altRoutes.length <= 1) return;
+    if (altRoutes.length <= 1 || routingType === 'draw') return;
 
     altRoutes.forEach((r, idx) => {
       const btn = document.createElement('button');
@@ -251,9 +306,10 @@
 
     const altSrc = previewMap.getSource('preview-alt-routes');
     if (altSrc) {
-      const others = altRoutes
-        .filter((_, i) => i !== activeRouteIdx)
-        .map((r) => turf.lineString(r.coords));
+      const others =
+        routingType === 'draw'
+          ? []
+          : altRoutes.filter((_, i) => i !== activeRouteIdx).map((r) => turf.lineString(r.coords));
       altSrc.setData({ type: 'FeatureCollection', features: others });
     }
   }
@@ -262,7 +318,7 @@
     if (!state || state.mode === 'flight') return;
     const clickedLngLat = { lng: e.lngLat.lng, lat: e.lngLat.lat };
 
-    if (clickMode === 'via') {
+    if (clickMode === 'route') {
       viaWaypoints.push(clickedLngLat);
       fetchAndRenderRoutes(false);
     } else if (clickMode === 'stop') {
@@ -281,11 +337,13 @@
     });
 
     const distFromStart = snapped.properties.location || 0;
-    const kmFromDest = Math.max(0.5, Math.round((totalLen - distFromStart) * 10) / 10);
+    const kmFromDest = Math.max(0.2, Math.round((totalLen - distFromStart) * 10) / 10);
+    const [snapLng, snapLat] = snapped.geometry.coordinates;
 
     pendingStopDraft = {
       kmFromDest,
-      coord: snapped.geometry.coordinates
+      lat: snapLat,
+      lng: snapLng
     };
 
     els.popoverKm.textContent = `गंतव्य से ऑटो-दूरी: ${kmFromDest} km`;
@@ -304,9 +362,10 @@
 
     state.stops.push({
       name,
-      kmFromDest: pendingStopDraft.kmFromDest
+      kmFromDest: pendingStopDraft.kmFromDest,
+      lat: pendingStopDraft.lat,
+      lng: pendingStopDraft.lng
     });
-    // Sort stops chronologically from start to destination (largest kmFromDest first)
     state.stops.sort((a, b) => (Number(b.kmFromDest) || 0) - (Number(a.kmFromDest) || 0));
 
     pendingStopDraft = null;
@@ -318,7 +377,6 @@
   function refreshAllMarkers() {
     if (!previewMap) return;
 
-    // Clear old markers
     if (startMarker) startMarker.remove();
     if (endMarker) endMarker.remove();
     viaMarkers.forEach((m) => m.remove());
@@ -336,12 +394,12 @@
       .setLngLat([state.end.lng, state.end.lat])
       .addTo(previewMap);
 
-    // 3. Draggable Via-Waypoint Markers (Yellow-Orange)
+    // 3. Draggable Path / Bend Points
     viaWaypoints.forEach((wp, idx) => {
       const el = document.createElement('div');
       el.style.cssText =
-        'width:18px;height:18px;border-radius:50%;background:#f59e0b;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.6);cursor:grab;';
-      el.title = 'Drag to adjust road bend';
+        'width:16px;height:16px;border-radius:50%;background:#f59e0b;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.65);cursor:grab;';
+      el.title = 'Drag to adjust path';
 
       const marker = new maplibregl.Marker({ element: el, draggable: true })
         .setLngLat([wp.lng, wp.lat])
@@ -422,17 +480,28 @@
     });
   }
 
-  function updateClickModeUI() {
+  function updateToolbarUI() {
     document.querySelectorAll('#preview-click-mode .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.clickmode === clickMode);
     });
 
-    if (clickMode === 'via') {
-      els.helperBanner.textContent =
-        '🛣️ Bend Route मोड: अपनी पसंद की सड़क से रास्ता मोड़ने के लिए उस सड़क पर क्लिक करें';
-    } else {
+    document.querySelectorAll('#preview-routing-type .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.routetype === routingType);
+    });
+
+    if (els.routingEngineWrap) {
+      els.routingEngineWrap.classList.toggle('hidden', clickMode !== 'route');
+    }
+
+    if (clickMode === 'stop') {
       els.helperBanner.textContent =
         '📍 Add Stop मोड: रास्ते पर किसी भी बाज़ार या चौराहे पर क्लिक करें — दूरी अपने आप जुड़ जाएगी';
+    } else if (routingType === 'draw') {
+      els.helperBanner.textContent =
+        '✏️ Draw Path (Direct): गाँव की सड़क के मोड़ों पर बिंदु क्लिक करते जाएं — बिना किसी चक्कर के सीधी लाइन बनेगी';
+    } else {
+      els.helperBanner.textContent =
+        '🛣️ Auto Road: मेन रोड मोड़ने के लिए क्लिक करें, या गाँव की गली के लिए ऊपर ✏️ Draw Path चुनें';
     }
   }
 
@@ -441,7 +510,16 @@
     btn.addEventListener('click', () => {
       clickMode = btn.dataset.clickmode;
       els.popover.classList.add('hidden');
-      updateClickModeUI();
+      updateToolbarUI();
+    });
+  });
+
+  document.querySelectorAll('#preview-routing-type .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      routingType = btn.dataset.routetype;
+      els.popover.classList.add('hidden');
+      updateToolbarUI();
+      fetchAndRenderRoutes(false);
     });
   });
 
