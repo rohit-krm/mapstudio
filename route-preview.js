@@ -221,7 +221,7 @@
   });
 
   // =========================================================================
-  // 1. LOCAL-ONLY TAP ROAD (Locks all previous route; only splices local ~1km window)
+  // 1. LOCAL-ONLY TAP ROAD (Locks behind/ahead route; uses wider 1.2–2.5km local window)
   // =========================================================================
   async function handleTapRoad(clickedLngLat) {
     if (!state || state.mode === 'flight') return;
@@ -243,7 +243,7 @@
       }
     }
 
-    // 2. Local-Only Splice: lock everything behind & ahead; only divert local ~1.2km window
+    // 2. Local-Only Splice with wider 1.2km–2.5km window so both road junctions connect cleanly
     const baseLine = turf.lineString(chosen.coords);
     const totalLen = turf.length(baseLine, { units: 'kilometers' });
     const nearestOnBase = turf.nearestPointOnLine(baseLine, turf.point(tapPt), {
@@ -251,8 +251,8 @@
     });
 
     const centerDist = nearestOnBase.properties.location || 0;
-    const lateralOffsetKm = nearestOnBase.properties.dist || 0.3;
-    const halfWindowKm = Math.max(0.55, Math.min(1.6, lateralOffsetKm * 2.4));
+    const lateralOffsetKm = nearestOnBase.properties.dist || 0.4;
+    const halfWindowKm = Math.max(1.2, Math.min(2.5, lateralOffsetKm * 3.2));
 
     const entryDist = Math.max(0, centerDist - halfWindowKm);
     const exitDist = Math.min(totalLen, centerDist + halfWindowKm);
@@ -286,10 +286,9 @@
           units: 'kilometers'
         });
         const distFromTapKm = snapCheck.properties.dist ?? 999;
-        const originalSpanKm = Math.max(0.2, exitDist - entryDist);
+        const originalSpanKm = Math.max(0.3, exitDist - entryDist);
 
-        // Reject if road isn't in OSM data or causes a massive loop/jalebi (> 2.3x local span)
-        if (distFromTapKm > 0.14 || detourKm > originalSpanKm * 2.35) {
+        if (distFromTapKm > 0.14 || detourKm > originalSpanKm * 2.4) {
           els.distPill.textContent = `कुल दूरी: ${Math.round(chosen.distanceKm)} km`;
           showPreviewToast('⚠️ इस गली का डेटा मैप में नहीं है — ✏️ Draw Bypass से जोड़ें');
           return;
@@ -330,7 +329,7 @@
   }
 
   // =========================================================================
-  // 2. SMART DRAW BYPASS: OVERSHOOT TRIMMING + PIECE-BY-PIECE ROAD MAGNET + SMOOTHING
+  // 2. PURE SMOOTH HAND-DRAW BYPASS (Zero OSRM Interference + Both-End Overshoot Trim)
   // =========================================================================
   function attachFreehandDrawEvents() {
     if (!previewMap) return;
@@ -353,13 +352,13 @@
       if (!isDrawingStroke) return;
       const nextPt = getLngLatFromClient(clientX, clientY);
       const lastPt = currentStrokeCoords[currentStrokeCoords.length - 1];
-      if (Math.hypot(nextPt[0] - lastPt[0], nextPt[1] - lastPt[1]) > 0.00004) {
+      if (Math.hypot(nextPt[0] - lastPt[0], nextPt[1] - lastPt[1]) > 0.000035) {
         currentStrokeCoords.push(nextPt);
         updateLiveStrokeLayer();
       }
     }
 
-    async function endStroke() {
+    function endStroke() {
       if (!isDrawingStroke) return;
       isDrawingStroke = false;
       clearLiveStrokeLayer();
@@ -367,7 +366,7 @@
       if (currentStrokeCoords.length >= 2) {
         const rawStroke = currentStrokeCoords.slice();
         currentStrokeCoords = [];
-        await processAndSpliceSmartBypass(rawStroke);
+        processAndSplicePureSmoothBypass(rawStroke);
       } else {
         currentStrokeCoords = [];
       }
@@ -432,17 +431,35 @@
     }
   }
 
-  // Rule A: Trim accidental overshoot/hooks if finger/mouse slips past the destination or re-entry road
-  function trimAccidentalOvershoot(strokeCoords, baseLine) {
-    if (strokeCoords.length < 5) return strokeCoords;
+  // Trim accidental overshoot/tail at BOTH Start (Green) and Destination (Red) pins,
+  // regardless of whether user drew left-to-right or right-to-left!
+  function trimAccidentalOvershootBothEnds(strokeCoords, baseLine) {
+    if (strokeCoords.length < 4) return strokeCoords;
 
+    const startPinPt = turf.point([state.start.lng, state.start.lat]);
     const endPinPt = turf.point([state.end.lng, state.end.lat]);
-    const startIdx = Math.floor(strokeCoords.length * 0.35);
+    const searchStartIdx = Math.floor(strokeCoords.length * 0.3);
 
-    // 1. Check if stroke passed right over the Destination Pin (< 28m) and kept going
+    // 1. Check if stroke reached Start Pin (< 28m) and trailed past it
+    let bestStartIdx = -1;
+    let minStartDist = 999;
+    for (let i = searchStartIdx; i < strokeCoords.length; i++) {
+      const d = turf.distance(turf.point(strokeCoords[i]), startPinPt, { units: 'kilometers' });
+      if (d < minStartDist) {
+        minStartDist = d;
+        bestStartIdx = i;
+      }
+    }
+    if (minStartDist <= 0.028 && bestStartIdx < strokeCoords.length - 1) {
+      const trimmed = strokeCoords.slice(0, bestStartIdx + 1);
+      trimmed[trimmed.length - 1] = [state.start.lng, state.start.lat];
+      return trimmed;
+    }
+
+    // 2. Check if stroke reached Destination Pin (< 28m) and trailed past it
     let bestEndIdx = -1;
     let minEndDist = 999;
-    for (let i = startIdx; i < strokeCoords.length; i++) {
+    for (let i = searchStartIdx; i < strokeCoords.length; i++) {
       const d = turf.distance(turf.point(strokeCoords[i]), endPinPt, { units: 'kilometers' });
       if (d < minEndDist) {
         minEndDist = d;
@@ -455,8 +472,8 @@
       return trimmed;
     }
 
-    // 2. Check if stroke already re-intersected the main blue route (< 22m) and trailed past it
-    for (let i = startIdx; i < strokeCoords.length - 1; i++) {
+    // 3. Check if stroke re-intersected the existing blue route (< 22m) and trailed past it
+    for (let i = searchStartIdx; i < strokeCoords.length - 1; i++) {
       const snap = turf.nearestPointOnLine(baseLine, turf.point(strokeCoords[i]), {
         units: 'kilometers'
       });
@@ -470,38 +487,22 @@
     return strokeCoords;
   }
 
-  // Rule B: Snap final point cleanly to nearest real road junction via OSRM Nearest API
-  async function snapEndpointToNearestRoad(coord) {
-    if (!state || state.mode === 'flight') return coord;
-    try {
-      const profile = state.mode === 'bike' ? 'bike' : 'driving';
-      const url = `https://router.project-osrm.org/nearest/v1/${profile}/${coord[0]},${coord[1]}?number=1`;
-      const res = await fetch(url);
-      const data = await res.json();
-      if (data.waypoints && data.waypoints.length > 0) {
-        const wp = data.waypoints[0];
-        // Only snap if a real road mouth is within 65 meters
-        if ((wp.distance || 999) <= 65 && Array.isArray(wp.location)) {
-          return wp.location;
-        }
-      }
-    } catch {
-      // keep original coord
-    }
-    return coord;
-  }
-
-  // Smooth hand-drawn jitter using Douglas-Peucker simplification + Bezier spline
+  // Smooth hand-drawn jitter using Douglas-Peucker simplification + gentle Bezier spline
   function smoothHandStroke(coords) {
     if (!coords || coords.length < 3) return coords;
     try {
       const rawLine = turf.lineString(coords);
-      const simplified = turf.simplify(rawLine, { tolerance: 0.00012, highQuality: true });
+      // Remove hand tremors (~10m tolerance) while keeping road corners accurate
+      const simplified = turf.simplify(rawLine, { tolerance: 0.00009, highQuality: true });
       const simpCoords = simplified.geometry.coordinates;
 
       if (simpCoords.length >= 3) {
-        const curved = turf.bezierSpline(simplified, { resolution: 6000, sharpness: 0.35 });
-        return curved.geometry.coordinates;
+        const curved = turf.bezierSpline(simplified, { resolution: 6000, sharpness: 0.3 });
+        const finalCoords = curved.geometry.coordinates;
+        // Preserve exact endpoints so splice never drifts
+        finalCoords[0] = coords[0];
+        finalCoords[finalCoords.length - 1] = coords[coords.length - 1];
+        return finalCoords;
       }
       return simpCoords;
     } catch {
@@ -509,81 +510,15 @@
     }
   }
 
-  // Rule C: Piece-by-Piece Road Magnet (snaps segments within 75m of real roads; preserves hand curve on missing village paths)
-  async function alignStrokePieceByPiece(orderedStroke) {
-    if (!state || state.mode === 'flight' || orderedStroke.length < 2) {
-      return smoothHandStroke(orderedStroke);
-    }
-
-    const smoothed = smoothHandStroke(orderedStroke);
-    const strokeLine = turf.lineString(smoothed);
-    const strokeLen = turf.length(strokeLine, { units: 'kilometers' });
-    if (strokeLen < 0.05) return smoothed;
-
-    // Sample points every ~40 meters along the drawn stroke
-    const stepKm = 0.04;
-    const sampledCoords = [];
-    for (let d = 0; d < strokeLen; d += stepKm) {
-      sampledCoords.push(turf.along(strokeLine, d, { units: 'kilometers' }).geometry.coordinates);
-    }
-    sampledCoords.push(smoothed[smoothed.length - 1]);
-
-    if (sampledCoords.length < 2 || sampledCoords.length > 45) {
-      return smoothed;
-    }
-
-    try {
-      const profile = state.mode === 'bike' ? 'bike' : 'driving';
-      const coordParam = sampledCoords.map((p) => `${p[0]},${p[1]}`).join(';');
-      const radiusParam = sampledCoords.map(() => '75').join(';');
-      const url = `https://router.project-osrm.org/match/v1/${profile}/${coordParam}?radiuses=${radiusParam}&gaps=ignore&tidy=true&overview=full&geometries=geojson`;
-
-      const res = await fetch(url);
-      const data = await res.json();
-
-      if (data.matchings && data.matchings.length > 0) {
-        // Combine all matched road segments into a reference feature set
-        const matchedSegments = data.matchings.map((m) => turf.lineString(m.geometry.coordinates));
-
-        const magnetCoords = sampledCoords.map((ptCoord, idx) => {
-          // Keep exact start & end splice anchors untouched
-          if (idx === 0 || idx === sampledCoords.length - 1) return ptCoord;
-
-          const pt = turf.point(ptCoord);
-          let bestSnap = null;
-          let bestDistKm = 999;
-
-          for (const seg of matchedSegments) {
-            const snapped = turf.nearestPointOnLine(seg, pt, { units: 'kilometers' });
-            const d = snapped.properties.dist ?? 999;
-            if (d < bestDistKm) {
-              bestDistKm = d;
-              bestSnap = snapped.geometry.coordinates;
-            }
-          }
-
-          // Snap to real road centerline if within 75 meters; otherwise keep smooth hand-drawn curve!
-          return bestSnap && bestDistKm <= 0.075 ? bestSnap : ptCoord;
-        });
-
-        return smoothHandStroke(magnetCoords);
-      }
-    } catch {
-      // Fallback to pure smoothed stroke
-    }
-
-    return smoothed;
-  }
-
-  async function processAndSpliceSmartBypass(rawStrokeCoords) {
+  function processAndSplicePureSmoothBypass(rawStrokeCoords) {
     const chosen = altRoutes[activeRouteIdx];
     if (!chosen || chosen.coords.length < 2) return;
 
     const baseLine = turf.lineString(chosen.coords);
     const totalLen = turf.length(baseLine, { units: 'kilometers' });
 
-    // 1. Trim any accidental overshoot / loop at the end of hand stroke
-    const trimmedStroke = trimAccidentalOvershoot(rawStrokeCoords, baseLine);
+    // 1. Trim any accidental overshoot / tail at either Start or End pin
+    const trimmedStroke = trimAccidentalOvershootBothEnds(rawStrokeCoords, baseLine);
     if (trimmedStroke.length < 2) return;
 
     const snapA = turf.nearestPointOnLine(baseLine, turf.point(trimmedStroke[0]), {
@@ -602,66 +537,55 @@
     let exitDist = distB;
     let orderedStroke = trimmedStroke.slice();
 
+    // Reverse stroke if user drew backwards (from destination toward start)
     if (distA > distB) {
       entryDist = distB;
       exitDist = distA;
       orderedStroke.reverse();
     }
 
-    els.distPill.textContent = 'Aligning path...';
-
     const entryCoord =
-      entryDist > 0.01
-        ? turf.along(baseLine, entryDist, { units: 'kilometers' }).geometry.coordinates
-        : chosen.coords[0];
+      entryDist <= 0.015
+        ? chosen.coords[0]
+        : turf.along(baseLine, entryDist, { units: 'kilometers' }).geometry.coordinates;
 
-    let exitCoord =
-      exitDist < totalLen - 0.01
-        ? turf.along(baseLine, exitDist, { units: 'kilometers' }).geometry.coordinates
-        : chosen.coords[chosen.coords.length - 1];
-
-    // If re-entering near a road mouth, snap exit cleanly onto the actual road intersection
-    if (exitDist < totalLen - 0.01) {
-      const roadMouth = await snapEndpointToNearestRoad(exitCoord);
-      const reSnap = turf.nearestPointOnLine(baseLine, turf.point(roadMouth), {
-        units: 'kilometers'
-      });
-      if ((reSnap.properties.dist ?? 999) <= 0.06) {
-        exitDist = reSnap.properties.location || exitDist;
-        exitCoord = reSnap.geometry.coordinates;
-      }
-    }
+    const exitCoord =
+      exitDist >= totalLen - 0.015
+        ? chosen.coords[chosen.coords.length - 1]
+        : turf.along(baseLine, exitDist, { units: 'kilometers' }).geometry.coordinates;
 
     orderedStroke[0] = entryCoord;
     orderedStroke[orderedStroke.length - 1] = exitCoord;
 
-    const alignedBypass = await alignStrokePieceByPiece(orderedStroke);
+    // 2. Smooth hand-drawn curve directly without calling external OSRM server
+    const smoothBypass = smoothHandStroke(orderedStroke);
 
     // Save current route to Undo stack
     routeHistory.push(chosen.coords.slice());
 
     const beforeCoords =
-      entryDist > 0.01
+      entryDist > 0.015
         ? turf.lineSliceAlong(baseLine, 0, entryDist, { units: 'kilometers' }).geometry.coordinates
         : [chosen.coords[0]];
 
     const afterCoords =
-      exitDist < totalLen - 0.01
+      exitDist < totalLen - 0.015
         ? turf.lineSliceAlong(baseLine, exitDist, totalLen, { units: 'kilometers' }).geometry
             .coordinates
         : [chosen.coords[chosen.coords.length - 1]];
 
-    const mergedCoords = [...beforeCoords, ...alignedBypass, ...afterCoords];
+    const mergedCoords = [...beforeCoords, ...smoothBypass, ...afterCoords];
     const mergedLine = turf.lineString(mergedCoords);
     const newDistKm = turf.length(mergedLine, { units: 'kilometers' });
 
     altRoutes[activeRouteIdx] = {
       coords: mergedCoords,
       distanceKm: newDistKm,
-      label: 'Smart Bypass Route'
+      label: 'Custom Bypass Route'
     };
 
     applySelectedRoute(activeRouteIdx, false);
+    showPreviewToast('✓ आपकी खींची हुई सड़क स्मूद होकर जुड़ गई!');
   }
 
   // =========================================================================
@@ -973,7 +897,7 @@
         '🛣️ <b>Tap Road</b>: किसी बाहरी सड़क पर टच करें — पीछे का रास्ता लॉक रहेगा और सिर्फ़ नज़दीकी हिस्सा जुड़ेगा';
     } else if (routeSubMode === 'draw') {
       els.helperBanner.innerHTML =
-        '✏️ <b>Draw Bypass</b>: नीली लाइन से खींचकर जोड़ें — हाथ फिसलने पर फालतू सिरा अपने आप कटकर सड़क से चिपक जाएगा';
+        '✏️ <b>Draw Bypass</b>: नीली लाइन से खींचकर अपनी सड़क पर जोड़ें — हाथ फिसलने पर फालतू सिरा अपने आप कट जाएगा';
     } else {
       els.helperBanner.innerHTML =
         '✋ <b>Move Map</b>: मैप खिसकाकर जगह सेट करें, <b>🛣️ Tap Road</b> से बाहरी सड़क चुनें, या <b>✏️ Draw Bypass</b> से मिसिंग गली जोड़ें';
@@ -1004,7 +928,7 @@
     altRoutes[activeRouteIdx] = {
       coords: prevCoords,
       distanceKm: turf.length(prevLine, { units: 'kilometers' }),
-      label: routeHistory.length > 0 ? 'Smart Bypass Route' : `Route ${activeRouteIdx + 1}`
+      label: routeHistory.length > 0 ? 'Custom Bypass Route' : `Route ${activeRouteIdx + 1}`
     };
     applySelectedRoute(activeRouteIdx, false);
   });
