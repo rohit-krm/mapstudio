@@ -194,7 +194,7 @@
       </button>
     </header>
 
-    <!-- Clean 2-Option Toolbar + Child Controls under Draw Route -->
+    <!-- Clean 2-Option Toolbar + 3 Child Controls under Select / Draw Route -->
     <div class="preview-toolbar">
       <div class="toolbar-group">
         <span class="toolbar-label">Mode:</span>
@@ -203,9 +203,10 @@
           <button type="button" data-clickmode="stop" class="seg-btn">📍 Add Stop on Road</button>
         </div>
 
-        <!-- Child Buttons shown when "Select / Draw Route" is active -->
+        <!-- 3 Child Buttons shown when "Select / Draw Route" is active -->
         <div class="segmented-group compact-seg" id="route-submode-kids" style="border-color: rgba(0,229,255,0.4);">
           <button type="button" data-submode="move" class="seg-btn active">✋ Move Map</button>
+          <button type="button" data-submode="tap" class="seg-btn">🛣️ Tap Road</button>
           <button type="button" data-submode="draw" class="seg-btn">✏️ Draw Bypass</button>
         </div>
       </div>
@@ -213,7 +214,7 @@
       <div id="alt-routes-bar" class="alt-routes-bar"></div>
 
       <div class="toolbar-actions">
-        <button type="button" id="btn-undo-via" class="btn-ghost-sm" title="Undo last drawn bypass">↶ Undo</button>
+        <button type="button" id="btn-undo-via" class="btn-ghost-sm" title="Undo last route edit">↶ Undo</button>
         <button type="button" id="btn-clear-via" class="btn-ghost-sm" title="Reset to original auto road">✕ Reset</button>
         <span id="preview-dist-pill" class="distance-badge">कुल दूरी: -- km</span>
       </div>
@@ -224,7 +225,7 @@
       <div class="preview-map-wrap">
         <div id="preview-map-container"></div>
         <div id="preview-helper-banner" class="preview-helper-banner">
-          ✋ <b>Move Map</b>: मैप खिसकाकर सही जगह पर लाएं, फिर <b>✏️ Draw Bypass</b> दबाकर लाइन से रास्ता जोड़ें
+          ✋ <b>Move Map</b>: मैप खिसकाकर जगह सेट करें, <b>🛣️ Tap Road</b> से बाहरी सड़क चुनें, या <b>✏️ Draw Bypass</b> से मिसिंग गली जोड़ें
         </div>
 
         <!-- Inline Quick Stop Name Popover when user clicks on route -->
