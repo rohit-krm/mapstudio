@@ -1,6 +1,44 @@
 (function () {
   let isExporting = false;
 
+  function getExportDimensions(ratio) {
+    // Full HD 1080p dimensions aligned to 16px macroblocks
+    if (ratio === '16:9') return { width: 1920, height: 1088, dprScale: 2.5 };
+    if (ratio === '1:1') return { width: 1088, height: 1088, dprScale: 2.2 };
+    return { width: 1088, height: 1920, dprScale: 2.5 }; // Default 9:16 Reels/Shorts Full HD
+  }
+
+  async function waitForMapTileSettled(map) {
+    map.triggerRepaint();
+    await new Promise((resolve) => {
+      let resolved = false;
+      const done = () => {
+        if (resolved) return;
+        resolved = true;
+        resolve();
+      };
+
+      if (map.loaded() && map.areTilesLoaded()) {
+        requestAnimationFrame(done);
+        return;
+      }
+
+      const onRender = () => {
+        if (map.areTilesLoaded()) {
+          map.off('render', onRender);
+          done();
+        }
+      };
+
+      map.on('render', onRender);
+      // Safety cap so export never hangs if a remote tile times out
+      setTimeout(() => {
+        map.off('render', onRender);
+        done();
+      }, 280);
+    });
+  }
+
   async function startExport(appState) {
     if (isExporting || !window.MapEngine) return;
 
@@ -14,25 +52,19 @@
 
     isExporting = true;
     btnExport.disabled = true;
-    btnExport.textContent = 'Encoding MP4...';
+    btnExport.textContent = 'Encoding 1080p MP4...';
     recPill.classList.remove('hidden');
+    recPercent.textContent = '0%';
 
     await document.fonts.ready;
 
-    map.triggerRepaint();
-    await new Promise((resolve) => {
-      if (map.loaded()) {
-        requestAnimationFrame(resolve);
-      } else {
-        map.once('idle', resolve);
-      }
-    });
+    const { width, height, dprScale } = getExportDimensions(appState.ratio);
+
+    // Switch MapEngine into deterministic 60fps Full HD mode
+    window.MapEngine.startDeterministicExport(width, height, dprScale);
+    await waitForMapTileSettled(map);
 
     const mapCanvas = map.getCanvas();
-    // Align to 16px macroblock boundaries (required by hardware H.264 encoders)
-    const width = Math.max(320, mapCanvas.width & ~15);
-    const height = Math.max(320, mapCanvas.height & ~15);
-
     const compositeCanvas = document.createElement('canvas');
     compositeCanvas.width = width;
     compositeCanvas.height = height;
@@ -43,10 +75,30 @@
 
     let exportedOk = false;
 
-    if (typeof VideoEncoder !== 'undefined' && typeof Mp4Muxer !== 'undefined') {
-      try {
-        exportedOk = await exportWithMp4Muxer({
+    try {
+      if (typeof VideoEncoder !== 'undefined' && typeof Mp4Muxer !== 'undefined') {
+        try {
+          exportedOk = await exportWithMp4Muxer({
+            appState,
+            map,
+            mapCanvas,
+            overlayCanvas,
+            compositeCanvas,
+            compCtx,
+            width,
+            height,
+            recPercent,
+            filename: `${startSlug}-to-${endSlug}-1080p.mp4`
+          });
+        } catch (err) {
+          console.warn('WebCodecs MP4 failed, switching to fallback:', err);
+        }
+      }
+
+      if (!exportedOk) {
+        await exportWithMediaRecorder({
           appState,
+          map,
           mapCanvas,
           overlayCanvas,
           compositeCanvas,
@@ -54,44 +106,29 @@
           width,
           height,
           recPercent,
-          filename: `${startSlug}-to-${endSlug}.mp4`
+          filenameBase: `${startSlug}-to-${endSlug}-1080p`
         });
-      } catch (err) {
-        console.warn('WebCodecs MP4 failed, switching to fallback:', err);
       }
+    } finally {
+      window.MapEngine.finishDeterministicExport();
+      isExporting = false;
+      btnExport.disabled = false;
+      btnExport.textContent = '⬇ Export 60fps MP4';
+      recPill.classList.add('hidden');
     }
-
-    if (!exportedOk) {
-      await exportWithMediaRecorder({
-        appState,
-        mapCanvas,
-        overlayCanvas,
-        compositeCanvas,
-        compCtx,
-        width,
-        height,
-        recPercent,
-        filenameBase: `${startSlug}-to-${endSlug}`
-      });
-    }
-
-    isExporting = false;
-    btnExport.disabled = false;
-    btnExport.textContent = '⬇ Export 60fps MP4';
-    recPill.classList.add('hidden');
   }
 
   function renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight) {
     compCtx.fillStyle = isNight ? '#060c18' : '#0f1c14';
     compCtx.fillRect(0, 0, width, height);
     compCtx.drawImage(mapCanvas, 0, 0, width, height);
-    // overlayCanvas already renders compass directions, stops, vehicle, and Bottom-Left Watermark!
     compCtx.drawImage(overlayCanvas, 0, 0, width, height);
     drawHudOnExport(compCtx, width, height);
   }
 
   async function exportWithMp4Muxer({
     appState,
+    map,
     mapCanvas,
     overlayCanvas,
     compositeCanvas,
@@ -102,6 +139,7 @@
     filename
   }) {
     const fps = 60;
+    const dt = 1 / fps;
     const isNight = appState.theme === 'night';
     let encodedChunksCount = 0;
     let encoderFailed = false;
@@ -127,7 +165,7 @@
       }
     });
 
-    const codecCandidates = ['avc1.42E01E', 'avc1.42001f', 'avc1.4d002a', 'avc1.640028'];
+    const codecCandidates = ['avc1.64002a', 'avc1.4d002a', 'avc1.42002a', 'avc1.42E01E'];
     let selectedCodec = null;
     for (const c of codecCandidates) {
       try {
@@ -135,7 +173,7 @@
           codec: c,
           width,
           height,
-          bitrate: 8_000_000,
+          bitrate: 20_000_000, // 20 Mbps crisp Full HD bitrate
           framerate: fps
         });
         if (support.supported) {
@@ -153,53 +191,53 @@
       codec: selectedCodec,
       width,
       height,
-      bitrate: 8_000_000,
+      bitrate: 20_000_000,
       framerate: fps
     });
 
-    let finished = false;
     let frameIndex = 0;
     const frameDurationUs = Math.round(1_000_000 / fps);
+    const maxFrames = fps * 90; // 90s safety limit
 
-    await new Promise((resolve) => {
-      function captureStep() {
-        if (encoderFailed) {
-          finished = true;
-          resolve();
-          return;
-        }
+    while (frameIndex < maxFrames && !encoderFailed) {
+      const { done, progress } = window.MapEngine.stepDeterministicFrame(dt);
+      await waitForMapTileSettled(map);
 
-        if (!finished) {
-          renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
+      renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
 
-          if (encoder.state === 'configured' && encoder.encodeQueueSize <= 8) {
-            const timestampUs = frameIndex * frameDurationUs;
-            const frame = new VideoFrame(compositeCanvas, {
-              timestamp: timestampUs,
-              duration: frameDurationUs
-            });
-            encoder.encode(frame, { keyFrame: frameIndex % 60 === 0 });
-            frame.close();
-            frameIndex++;
-          }
-
-          const scrubVal = Number(document.getElementById('timeline-scrubber').value) || 0;
-          recPercent.textContent = `${Math.round(scrubVal / 10)}%`;
-
-          requestAnimationFrame(captureStep);
-        } else {
-          resolve();
-        }
+      while (encoder.encodeQueueSize > 6 && !encoderFailed) {
+        await new Promise((r) => setTimeout(r, 8));
       }
 
-      window.MapEngine.replay(() => {
-        setTimeout(() => {
-          finished = true;
-        }, 350);
-      });
+      if (encoder.state === 'configured' && !encoderFailed) {
+        const timestampUs = frameIndex * frameDurationUs;
+        const frame = new VideoFrame(compositeCanvas, {
+          timestamp: timestampUs,
+          duration: frameDurationUs
+        });
+        encoder.encode(frame, { keyFrame: frameIndex % 60 === 0 });
+        frame.close();
+        frameIndex++;
+      }
 
-      requestAnimationFrame(captureStep);
-    });
+      recPercent.textContent = `${Math.min(100, Math.round(progress * 100))}%`;
+
+      if (done) {
+        // Hold final destination frame smoothly for 0.4s (24 frames)
+        for (let tail = 0; tail < 24 && !encoderFailed; tail++) {
+          renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
+          const timestampUs = frameIndex * frameDurationUs;
+          const frame = new VideoFrame(compositeCanvas, {
+            timestamp: timestampUs,
+            duration: frameDurationUs
+          });
+          encoder.encode(frame, { keyFrame: false });
+          frame.close();
+          frameIndex++;
+        }
+        break;
+      }
+    }
 
     if (encoderFailed || encodedChunksCount < 10) {
       try {
@@ -224,6 +262,7 @@
 
   async function exportWithMediaRecorder({
     appState,
+    map,
     mapCanvas,
     overlayCanvas,
     compositeCanvas,
@@ -233,14 +272,16 @@
     recPercent,
     filenameBase
   }) {
+    const fps = 60;
+    const dt = 1 / fps;
     const isNight = appState.theme === 'night';
-    const stream = compositeCanvas.captureStream(60);
+    const stream = compositeCanvas.captureStream(fps);
     const mime = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
     const ext = mime.includes('mp4') ? 'mp4' : 'webm';
 
     const recorder = new MediaRecorder(stream, {
       mimeType: mime,
-      videoBitsPerSecond: 12_000_000
+      videoBitsPerSecond: 20_000_000
     });
 
     const chunks = [];
@@ -248,30 +289,28 @@
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
 
-    let raf = null;
-    function step() {
+    recorder.start(150);
+
+    let frameIndex = 0;
+    const maxFrames = fps * 90;
+
+    while (frameIndex < maxFrames) {
+      const { done, progress } = window.MapEngine.stepDeterministicFrame(dt);
+      await waitForMapTileSettled(map);
       renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
-      const scrubVal = Number(document.getElementById('timeline-scrubber').value) || 0;
-      recPercent.textContent = `${Math.round(scrubVal / 10)}%`;
-      raf = requestAnimationFrame(step);
+      recPercent.textContent = `${Math.min(100, Math.round(progress * 100))}%`;
+      frameIndex++;
+      if (done) break;
     }
 
     await new Promise((resolve) => {
       recorder.onstop = () => {
-        cancelAnimationFrame(raf);
         const blob = new Blob(chunks, { type: mime });
         triggerDownload(blob, `${filenameBase}.${ext}`);
         resolve();
       };
-
-      recorder.start(150);
-      step();
-
-      window.MapEngine.replay(() => {
-        setTimeout(() => {
-          if (recorder.state !== 'inactive') recorder.stop();
-        }, 400);
-      });
+      if (recorder.state !== 'inactive') recorder.stop();
+      else resolve();
     });
   }
 
@@ -298,7 +337,7 @@
     const boxH = 44 * scale;
     const margin = 12 * scale;
     const x = canvasW - boxW - margin;
-    const y = margin + 12 * scale; // Positioned just below top translucent compass label
+    const y = margin + 12 * scale;
 
     c.save();
     c.fillStyle = 'rgba(9, 13, 22, 0.76)';
