@@ -52,12 +52,17 @@
     return {
       version: 8,
       sources: {
-        googleHybrid: {
+        esriSatellite: {
           type: 'raster',
           tiles: [
-            'https://mt0.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}',
-            'https://mt1.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}',
-            'https://mt2.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}'
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+          ],
+          tileSize: 256
+        },
+        esriLabels: {
+          type: 'raster',
+          tiles: [
+            'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'
           ],
           tileSize: 256
         }
@@ -66,7 +71,12 @@
         {
           id: 'preview-hybrid-base',
           type: 'raster',
-          source: 'googleHybrid'
+          source: 'esriSatellite'
+        },
+        {
+          id: 'preview-labels-layer',
+          type: 'raster',
+          source: 'esriLabels'
         }
       ]
     };
