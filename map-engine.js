@@ -13,6 +13,9 @@
   let smoothedBearing = null;
   let smoothedScreenAngle = null;
   let smoothedSteer = 0;
+  let smoothedZoom = null;
+  let smoothedPitch = null;
+  let destinationPhotoImg = null;
   let onCompleteCallback = null;
 
   // Brief Halt runtime state
@@ -94,6 +97,17 @@
     };
   }
 
+  function preloadDestinationPhoto() {
+    destinationPhotoImg = null;
+    if (!state || !state.end || !state.end.pinPhotoDataUrl) return;
+    const img = new Image();
+    img.onload = () => {
+      destinationPhotoImg = img;
+      renderFrame(progress);
+    };
+    img.src = state.end.pinPhotoDataUrl;
+  }
+
   function init(newState) {
     state = newState;
     progress = 0;
@@ -101,11 +115,14 @@
     smoothedBearing = null;
     smoothedScreenAngle = null;
     smoothedSteer = 0;
+    smoothedZoom = null;
+    smoothedPitch = null;
     wheelPhase = 0;
     activeHaltStopIdx = -1;
     haltRemainingSec = 0;
     completedHaltIndices.clear();
 
+    preloadDestinationPhoto();
     buildRouteData();
 
     if (hudTotal) {
@@ -173,7 +190,6 @@
           kmFromDest,
           fraction,
           coord: pt.geometry.coordinates,
-          // Fixed side locked once per stop so labels NEVER jump or flip mid-video
           side: idx % 2 === 0 ? -1 : 1
         };
       })
@@ -198,7 +214,6 @@
       data: turf.lineString([state.routeCoords[0], state.routeCoords[0]])
     });
 
-    // Night Mode Golden Streetlights Glow
     map.addLayer({
       id: 'night-streetlights-glow',
       type: 'line',
@@ -226,7 +241,6 @@
       }
     });
 
-    // Road Shoulder
     map.addLayer({
       id: 'road-shoulder-layer',
       type: 'line',
@@ -240,7 +254,6 @@
       }
     });
 
-    // Asphalt Road Surface
     map.addLayer({
       id: 'road-tarmac-layer',
       type: 'line',
@@ -253,7 +266,6 @@
       }
     });
 
-    // Center Highway Dashed Lane Markings
     map.addLayer({
       id: 'road-center-dashes',
       type: 'line',
@@ -267,7 +279,6 @@
       }
     });
 
-    // Covered Path Progress Glow
     map.addLayer({
       id: 'covered-route-glow',
       type: 'line',
@@ -293,7 +304,6 @@
       }
     });
 
-    // Railway Sleepers & Steel Rails
     map.addLayer({
       id: 'train-sleepers-layer',
       type: 'line',
@@ -383,7 +393,7 @@
               sharpTurns,
               activeHaltStopIdx
             });
-            const stepScale = Math.max(0.14, kin.factor);
+            const stepScale = Math.max(0.16, kin.factor);
             progress += (dt / totalDuration) * stepScale;
           }
         } else {
@@ -421,16 +431,18 @@
     const travelShare = 1 - introShare - outroShare;
 
     let travelFrac = 0;
-    let camZoom = state.routeZoom;
-    let camPitch = state.tilt;
+    let targetZoom = state.routeZoom;
+    let targetPitch = state.tilt;
     let currentSpeedKmh = 0;
     let isBraking = false;
     let highlightedStopIdx = -1;
+    let isIntroOrOutro = false;
 
     if (p < introShare) {
+      isIntroOrOutro = true;
       const t = easeInOutCubic(p / introShare);
-      camZoom = 2.1 + (state.routeZoom - 2.1) * t;
-      camPitch = state.tilt * t;
+      targetZoom = 2.1 + (state.routeZoom - 2.1) * t;
+      targetPitch = state.tilt * t;
       travelFrac = 0;
       currentSpeedKmh = 0;
     } else if (p <= 1 - outroShare) {
@@ -443,8 +455,8 @@
         activeHaltStopIdx
       });
 
-      camZoom = Math.min(18.5, state.routeZoom + (kin.turnZoomBoost || 0));
-      camPitch = state.tilt;
+      targetZoom = Math.min(18.5, state.routeZoom + (kin.turnZoomBoost || 0));
+      targetPitch = state.tilt;
       isBraking = kin.isBraking;
       highlightedStopIdx = kin.highlightedStopIdx;
 
@@ -454,18 +466,31 @@
         wheelPhase += (Math.min(180, currentSpeedKmh) / 45) * 0.45;
       }
     } else {
+      isIntroOrOutro = true;
       travelFrac = 1;
       const t = easeInOutCubic((p - (1 - outroShare)) / outroShare);
-      camZoom = state.routeZoom - (state.routeZoom - 2.3) * t;
-      camPitch = state.tilt * (1 - t);
+      targetZoom = state.routeZoom - (state.routeZoom - 2.3) * t;
+      targetPitch = state.tilt * (1 - t);
       currentSpeedKmh = 0;
       isBraking = true;
+    }
+
+    // Spring-damped camera zoom & pitch during travel so zoom never pumps abruptly
+    if (smoothedZoom === null || isIntroOrOutro) {
+      smoothedZoom = targetZoom;
+    } else {
+      smoothedZoom += (targetZoom - smoothedZoom) * 0.08;
+    }
+
+    if (smoothedPitch === null || isIntroOrOutro) {
+      smoothedPitch = targetPitch;
+    } else {
+      smoothedPitch += (targetPitch - smoothedPitch) * 0.14;
     }
 
     const coveredKm = totalKm * travelFrac;
     const currentPt = turf.along(routeLine, coveredKm, { units: 'kilometers' });
 
-    // Short 20m tangent lookahead so vehicle turns AT the exact corner, never prematurely
     const tangentStepKm = Math.max(0.012, Math.min(0.035, totalKm * 0.0012));
     const lookAheadPt = turf.along(
       routeLine,
@@ -498,12 +523,11 @@
 
     map.jumpTo({
       center: currentPt.geometry.coordinates,
-      zoom: camZoom,
-      pitch: camPitch,
+      zoom: smoothedZoom,
+      pitch: smoothedPitch,
       bearing: state.mode === 'flight' ? smoothedBearing * 0.2 : smoothedBearing * 0.38
     });
 
-    // Compute exact screen-space tangent angle & steering wheel deflection
     const p1 = map.project(
       coveredKm < totalKm - tangentStepKm ? currentPt.geometry.coordinates : lookBehindPt.geometry.coordinates
     );
@@ -543,8 +567,8 @@
       currentSpeedKmh > 0,
       isBraking,
       highlightedStopIdx,
-      camZoom,
-      camPitch
+      smoothedZoom,
+      smoothedPitch
     );
   }
 
@@ -573,7 +597,7 @@
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 1. Draw Rock-Steady Intermediate Stops (never flips or jumps)
+    // 1. Intermediate Stops
     if (state.mode !== 'flight' && camZoom >= 9.5) {
       computedStops.forEach((stop, idx) => {
         const screenPt = map.project(stop.coord);
@@ -585,14 +609,24 @@
       });
     }
 
-    // 2. Draw Start & Destination Badges naturally at their geographic points (never sticky-clamped to top)
+    // 2. Start & Destination Badges (Destination supports Google-style Teardrop Photo Pin!)
     const startPt = map.project(state.routeCoords[0]);
     const endPt = map.project(state.routeCoords[state.routeCoords.length - 1]);
 
-    drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true, w, h);
-    drawEndpointBadge(ctx, endPt.x, endPt.y, state.end.displayLabel, '#ef4444', false, w, h);
+    drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true, w, h, null);
+    drawEndpointBadge(
+      ctx,
+      endPt.x,
+      endPt.y,
+      state.end.displayLabel,
+      '#ef4444',
+      false,
+      w,
+      h,
+      destinationPhotoImg
+    );
 
-    // 3. Draw Realistic Vehicle with Steering Front Wheels & Body Lean
+    // 3. Draw 2.5D Isometric Vehicle
     const vPt = map.project(vehicleLngLat);
     const drawX = Number.isFinite(vPt.x) ? vPt.x : w / 2;
     const drawY = Number.isFinite(vPt.y) ? vPt.y : h / 2;
@@ -622,19 +656,69 @@
     ctx.restore();
   }
 
-  function drawEndpointBadge(c, x, y, label, pinColor, isStart, canvasW, canvasH) {
-    if (!label) return;
-    // Skip drawing once point naturally leaves viewport so it never sticks to top HUD
-    if (y < -40 || y > canvasH + 40 || x < -100 || x > canvasW + 100) return;
+  // Draws Google-style Teardrop Location Pin with optional circular photo inside
+  function drawTeardropPhotoPin(c, tipX, tipY, pinColor, photoImg) {
+    const r = 21;
+    const centerY = tipY - 34;
 
     c.save();
+    c.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    c.shadowBlur = 10;
+    c.shadowOffsetY = 3;
+
+    // Teardrop outer shell
     c.beginPath();
-    c.arc(x, y, 7, 0, Math.PI * 2);
+    c.arc(tipX, centerY, r, Math.PI * 0.82, Math.PI * 0.18, false);
+    c.quadraticCurveTo(tipX + 7, tipY - 12, tipX, tipY);
+    c.quadraticCurveTo(tipX - 7, tipY - 12, tipX - r * Math.cos(Math.PI * 0.18), centerY + r * Math.sin(Math.PI * 0.18));
+    c.closePath();
     c.fillStyle = pinColor;
     c.fill();
-    c.lineWidth = 2.5;
+
+    c.shadowBlur = 0;
+    c.lineWidth = 2.2;
     c.strokeStyle = '#ffffff';
     c.stroke();
+
+    // Circular photo inside the pin head
+    const innerR = r - 3.5;
+    c.save();
+    c.beginPath();
+    c.arc(tipX, centerY, innerR, 0, Math.PI * 2);
+    c.clip();
+
+    // Cover-fit image into circle
+    const iw = photoImg.naturalWidth || photoImg.width;
+    const ih = photoImg.naturalHeight || photoImg.height;
+    const scale = Math.max((innerR * 2) / iw, (innerR * 2) / ih);
+    const drawW = iw * scale;
+    const drawH = ih * scale;
+    c.drawImage(photoImg, tipX - drawW / 2, centerY - drawH / 2, drawW, drawH);
+    c.restore();
+
+    c.restore();
+  }
+
+  function drawEndpointBadge(c, x, y, label, pinColor, isStart, canvasW, canvasH, photoImg) {
+    if (!label) return;
+    if (y < -60 || y > canvasH + 60 || x < -100 || x > canvasW + 100) return;
+
+    c.save();
+
+    // Anchor dot on road
+    c.beginPath();
+    c.arc(x, y, 6.5, 0, Math.PI * 2);
+    c.fillStyle = pinColor;
+    c.fill();
+    c.lineWidth = 2.2;
+    c.strokeStyle = '#ffffff';
+    c.stroke();
+
+    let badgeOffsetAbove = 12;
+    if (!isStart && photoImg) {
+      drawTeardropPhotoPin(c, x, y - 4, pinColor, photoImg);
+      badgeOffsetAbove = 64; // Place label cleanly right above the teardrop photo pin
+    }
 
     c.font = '800 15px "Noto Sans Devanagari", "Inter", sans-serif';
     const textW = c.measureText(label).width;
@@ -642,9 +726,8 @@
     const boxH = 30;
     const margin = 12;
 
-    // Only clamp horizontally so text stays readable; vertical follows map naturally
     const boxX = Math.max(margin, Math.min(canvasW - boxW - margin, x - boxW / 2));
-    const boxY = isStart ? y + 12 : y - boxH - 12;
+    const boxY = isStart ? y + 12 : y - boxH - badgeOffsetAbove;
 
     c.fillStyle = 'rgba(9, 13, 22, 0.88)';
     roundRect(c, boxX, boxY, boxW, boxH, 9);
@@ -661,14 +744,12 @@
     c.restore();
   }
 
-  // Rock-Steady Stop Badge anchored smoothly above flag (never flips sides or jumps)
   function drawStopMarker(c, x, y, name, side, passed, isPopped, canvasW, canvasH) {
     c.save();
 
     const flagX = x + side * 8;
     const flagY = y - 15;
 
-    // Roadside Flag Pole & Pennant
     c.strokeStyle = '#f8fafc';
     c.lineWidth = 2;
     c.beginPath();
@@ -693,10 +774,8 @@
     const boxH = isPopped ? 26 : 23;
     const margin = 12;
 
-    // Anchor gently biased toward its fixed side, strictly clamped inside left/right edges
     const anchorX = flagX + side * (boxW * 0.32);
     const boxX = Math.max(margin, Math.min(canvasW - boxW - margin, anchorX - boxW / 2));
-    // Place cleanly just above the flag tip so it never collides with vehicle or flips vertically
     const boxY = flagY - boxH - 4;
 
     if (boxY < -35 || boxY > canvasH + 35) {
@@ -762,6 +841,8 @@
     smoothedBearing = null;
     smoothedScreenAngle = null;
     smoothedSteer = 0;
+    smoothedZoom = null;
+    smoothedPitch = null;
     activeHaltStopIdx = -1;
     haltRemainingSec = 0;
     completedHaltIndices.clear();
@@ -774,6 +855,7 @@
     progress = Math.max(0, Math.min(1, norm));
     activeHaltStopIdx = -1;
     haltRemainingSec = 0;
+    smoothedZoom = null;
     renderFrame(progress);
   }
 
