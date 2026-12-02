@@ -1101,6 +1101,23 @@
     showToast('Settings reset to default');
   });
 
+  // Read every live control dock value into appState so export is 100% WYSIWYG
+  function syncLiveControlsToState() {
+    appState.maxSpeed = Number(els.liveSpeed.value) || appState.maxSpeed;
+    appState.routeZoom = Number(els.liveZoom.value) || appState.routeZoom;
+    appState.tilt = Number(els.liveTilt.value);
+    appState.turnZoomIntensity = Number(els.liveTurnZoom.value);
+    appState.turnSlowIntensity = Number(els.liveTurnSlow.value);
+    appState.watermarkMode = els.liveWmMode.value || 'off';
+    appState.watermarkText = els.liveWmText.value || '';
+    appState.pathColor = els.livePathColor.value;
+    appState.borderColor = els.liveBorderColor.value;
+    saveState();
+    if (window.MapEngine) {
+      window.MapEngine.updateConfig(appState);
+    }
+  }
+
   function launchVideoStudioWithState(confirmedState) {
     appState = confirmedState;
     renderStopsList();
@@ -1186,6 +1203,7 @@
 
   els.btnReplay.addEventListener('click', () => {
     if (!window.MapEngine) return;
+    syncLiveControlsToState();
     window.MapEngine.replay();
     els.btnPlayPause.textContent = '❚❚';
   });
@@ -1255,6 +1273,7 @@
   });
 
   els.btnExportVideo.addEventListener('click', () => {
+    syncLiveControlsToState();
     if (window.VideoExporter) {
       window.VideoExporter.startExport(appState);
     }
