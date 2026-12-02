@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = 'mapstudio_pro_state_v6';
+  const STORAGE_KEY = 'mapstudio_pro_state_v7';
   const searchCache = new Map();
 
   const defaultState = {
@@ -25,8 +25,10 @@
     maxSpeed: 60,
     routeZoom: 14,
     tilt: 48,
-    turnZoomIntensity: 40, // 0 to 100%
-    turnSlowIntensity: 55, // 0 to 100%
+    turnZoomIntensity: 40,
+    turnSlowIntensity: 55,
+    watermarkMode: 'off', // 'off' | 'date' | 'datetime'
+    watermarkText: '',
     earthZoomIn: true,
     earthZoomOut: false,
     pathColor: '#22c55e',
@@ -96,6 +98,7 @@
     setupTurnZoomVal: document.getElementById('setup-turn-zoom-val'),
     setupTurnSlow: document.getElementById('setup-turn-slow'),
     setupTurnSlowVal: document.getElementById('setup-turn-slow-val'),
+    setupWmText: document.getElementById('setup-wm-text'),
     toggleEarthIn: document.getElementById('toggle-earth-in'),
     toggleEarthOut: document.getElementById('toggle-earth-out'),
     setupPathColor: document.getElementById('setup-path-color'),
@@ -119,6 +122,8 @@
     liveTurnZoomVal: document.getElementById('live-turn-zoom-val'),
     liveTurnSlow: document.getElementById('live-turn-slow'),
     liveTurnSlowVal: document.getElementById('live-turn-slow-val'),
+    liveWmMode: document.getElementById('live-wm-mode'),
+    liveWmText: document.getElementById('live-wm-text'),
     livePathColor: document.getElementById('live-path-color'),
     liveBorderColor: document.getElementById('live-border-color'),
     btnExportVideo: document.getElementById('btn-export-video'),
@@ -140,7 +145,7 @@
       const toSave = {
         ...appState,
         routeCoords: [],
-        end: { ...appState.end, pinPhotoDataUrl: null } // Avoid localStorage quota overflow for large photos
+        end: { ...appState.end, pinPhotoDataUrl: null }
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
     } catch (e) {
@@ -206,6 +211,11 @@
     els.setupTurnSlow.value = appState.turnSlowIntensity ?? 55;
     els.setupTurnSlowVal.textContent = `${appState.turnSlowIntensity ?? 55}%`;
 
+    els.setupWmText.value = appState.watermarkText || '';
+    document.querySelectorAll('#watermark-mode-selector .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.wmmode === (appState.watermarkMode || 'off'));
+    });
+
     els.toggleEarthIn.checked = !!appState.earthZoomIn;
     els.toggleEarthOut.checked = !!appState.earthZoomOut;
     els.setupPathColor.value = appState.pathColor;
@@ -253,7 +263,6 @@
     els.btnClearPinPhoto.classList.add('hidden');
   });
 
-  // Reverse geocode coordinates inside Map Pin Picker
   async function updatePickerLocationDetails(lat, lng) {
     pickerSelectedCoords = { lat, lng };
     els.pickerCoordsReadout.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
@@ -1015,6 +1024,20 @@
     });
   });
 
+  document.querySelectorAll('#watermark-mode-selector .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#watermark-mode-selector .seg-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      appState.watermarkMode = btn.dataset.wmmode;
+      saveState();
+    });
+  });
+
+  els.setupWmText.addEventListener('input', () => {
+    appState.watermarkText = els.setupWmText.value;
+    saveState();
+  });
+
   els.haltSeconds.addEventListener('input', () => {
     appState.haltSeconds = Math.max(0.5, Math.min(5, parseFloat(els.haltSeconds.value) || 1.5));
     saveState();
@@ -1101,6 +1124,8 @@
     els.liveTurnZoomVal.textContent = `${appState.turnZoomIntensity ?? 40}%`;
     els.liveTurnSlow.value = appState.turnSlowIntensity ?? 55;
     els.liveTurnSlowVal.textContent = `${appState.turnSlowIntensity ?? 55}%`;
+    els.liveWmMode.value = appState.watermarkMode || 'off';
+    els.liveWmText.value = appState.watermarkText || '';
     els.livePathColor.value = appState.pathColor;
     els.liveBorderColor.value = appState.borderColor;
 
@@ -1204,6 +1229,18 @@
   els.liveTurnSlow.addEventListener('input', () => {
     appState.turnSlowIntensity = Number(els.liveTurnSlow.value);
     els.liveTurnSlowVal.textContent = `${appState.turnSlowIntensity}%`;
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.liveWmMode.addEventListener('change', () => {
+    appState.watermarkMode = els.liveWmMode.value;
+    saveState();
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.liveWmText.addEventListener('input', () => {
+    appState.watermarkText = els.liveWmText.value;
+    saveState();
     if (window.MapEngine) window.MapEngine.updateConfig(appState);
   });
 
