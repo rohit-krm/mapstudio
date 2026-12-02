@@ -11,14 +11,14 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <!-- STEP 1: SETUP SCREEN -->
+  <!-- STEP 1: CLEAN ROUTE & STOPS SETUP -->
   <main id="setup-screen" class="setup-wrapper">
     <div class="setup-card">
       <header class="setup-header">
         <div>
           <span class="badge-pill">3D Route Studio • 60FPS MP4</span>
           <h1>MapStudio Video Creator</h1>
-          <p>Google Maps लिंक, Plus Code या Map Picker से लोकेशन चुनें, रास्ता कन्फर्म करें और HD MP4 बनाएं</p>
+          <p>लोकेशन चुनें, रास्ता कन्फर्म करें और लाइव स्टूडियो में 60fps HD वीडियो बनाएं</p>
         </div>
         <button type="button" id="btn-reset-all" class="btn-ghost-sm" title="Reset settings">Reset</button>
       </header>
@@ -30,7 +30,7 @@
             <label for="start-query">1. Starting Location</label>
             <button type="button" id="btn-pick-start" class="btn-pick-pin" title="Pick exact pin on map">📍 Pick on Map</button>
           </div>
-          <input type="text" id="start-query" placeholder="Google Maps लिंक, Plus Code या शहर/गाँव का नाम..." autocomplete="off" />
+          <input type="text" id="start-query" placeholder="Google Maps लिंक, Plus Code या शहर/गाँव..." autocomplete="off" />
           <input type="text" id="start-label" class="label-input" placeholder="वीडियो में दिखने वाला नाम — जैसे: मिठेपार" />
           <small id="start-coords-status" class="coords-hint">Location not set</small>
         </div>
@@ -38,7 +38,7 @@
         <div class="field-box">
           <div class="field-label-row">
             <label for="end-query">2. Destination Location</label>
-            <div style="display:flex; gap:5px; align-items:center;">
+            <div class="inline-actions">
               <label class="btn-pick-pin" style="cursor:pointer; margin:0;" title="Upload photo inside Destination map pin">
                 🖼️ Pin Photo
                 <input type="file" id="end-pin-photo-input" accept="image/*" class="hidden" />
@@ -49,7 +49,7 @@
           </div>
           <input type="text" id="end-query" value="Jaunpur, Uttar Pradesh" placeholder="Google Maps लिंक, Plus Code या गंतव्य नाम..." autocomplete="off" />
           <input type="text" id="end-label" class="label-input" value="जौनपुर" placeholder="वीडियो में दिखने वाला नाम — जैसे: जौनपुर" />
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <div class="inline-between">
             <small id="end-coords-status" class="coords-hint">25.7464, 82.6837</small>
             <small id="end-photo-status" class="coords-hint" style="color:#4ade80;"></small>
           </div>
@@ -100,7 +100,7 @@
         <div class="section-row">
           <div>
             <h3>रास्ते के स्टॉप्स (Map Click / AI / Paste)</h3>
-            <p class="sub-hint" id="stops-mode-hint">अगले स्टेप में आप सीधे सैटलाइट मैप पर सड़क पर क्लिक करके भी स्टॉप जोड़ सकेंगे</p>
+            <p class="sub-hint" id="stops-mode-hint">अगले स्टेप में सीधे सैटलाइट मैप पर क्लिक करके भी स्टॉप जोड़ सकेंगे</p>
           </div>
           <div class="stops-actions">
             <div class="ai-stop-box">
@@ -112,101 +112,14 @@
               </select>
               <button type="button" id="btn-ai-stops" class="btn-ai-sm">✨ AI Generate</button>
             </div>
-            <button type="button" id="btn-paste-stops" class="btn-paste-sm" title="Copy a table of Stop Name & Distance (km) and click here">
+            <button type="button" id="btn-paste-stops" class="btn-paste-sm" title="Copy a table of Stop Name & Distance (km)">
               📋 Paste
             </button>
             <button type="button" id="btn-add-stop" class="btn-outline-sm">+ Add</button>
           </div>
         </div>
 
-        <!-- Stop Behavior -->
-        <div class="stop-behavior-bar">
-          <span class="behavior-title">At Each Stop:</span>
-          <div class="segmented-group compact-seg" id="stop-behavior-selector">
-            <button type="button" data-behavior="slow" class="seg-btn active">🐢 Slow Crawl</button>
-            <button type="button" data-behavior="halt" class="seg-btn">🛑 Brief Halt</button>
-          </div>
-          <div id="halt-seconds-wrap" class="halt-sec-box hidden">
-            <label for="halt-seconds">Stop Time:</label>
-            <input type="number" id="halt-seconds" min="0.5" max="5" step="0.5" value="1.5" />
-            <span>sec</span>
-          </div>
-        </div>
-
         <div id="stops-container" class="stops-list"></div>
-      </section>
-
-      <!-- Speed, Camera & Turn Physics Controls -->
-      <section class="controls-grid three-col">
-        <div class="control-group">
-          <label for="setup-speed">Max Speed: <strong id="setup-speed-val">60 km/h</strong></label>
-          <input type="range" id="setup-speed" min="5" max="180" step="5" value="60" />
-        </div>
-
-        <div class="control-group">
-          <label for="setup-zoom">Base Zoom: <strong id="setup-zoom-val">14.0x</strong></label>
-          <input type="range" id="setup-zoom" min="9" max="18" step="0.5" value="14" />
-        </div>
-
-        <div class="control-group">
-          <label for="setup-tilt">3D Tilt: <strong id="setup-tilt-val">48°</strong></label>
-          <input type="range" id="setup-tilt" min="0" max="65" step="5" value="48" />
-        </div>
-      </section>
-
-      <!-- Turn Dynamics Controls -->
-      <section class="controls-grid" style="margin-top:-4px;">
-        <div class="control-group">
-          <label for="setup-turn-zoom">Turn Zoom Pulse: <strong id="setup-turn-zoom-val">40%</strong></label>
-          <input type="range" id="setup-turn-zoom" min="0" max="100" step="10" value="40" />
-        </div>
-
-        <div class="control-group">
-          <label for="setup-turn-slow">Corner Braking Slowdown: <strong id="setup-turn-slow-val">55%</strong></label>
-          <input type="range" id="setup-turn-slow" min="0" max="100" step="10" value="55" />
-        </div>
-      </section>
-
-      <!-- Bottom-Left Export Watermark Settings -->
-      <section class="controls-grid" style="margin-top:-2px; padding:10px 12px; background:rgba(255,255,255,0.02); border:1px solid var(--border-subtle); border-radius:12px;">
-        <div class="control-group">
-          <label>Export Watermark (Bottom-Left)</label>
-          <div class="segmented-group compact-seg" id="watermark-mode-selector">
-            <button type="button" data-wmmode="off" class="seg-btn active">🚫 Off</button>
-            <button type="button" data-wmmode="date" class="seg-btn">📅 Date Only</button>
-            <button type="button" data-wmmode="datetime" class="seg-btn">🕒 Date + Time</button>
-          </div>
-        </div>
-
-        <div class="control-group">
-          <label for="setup-wm-text">Custom Watermark Text (Optional)</label>
-          <input type="text" id="setup-wm-text" placeholder="जैसे: @jaunpurkilife या MapStudio..." autocomplete="off" />
-        </div>
-      </section>
-
-      <!-- Toggles & Colors -->
-      <section class="bottom-options" style="margin-top:12px;">
-        <div class="toggles-row">
-          <label class="checkbox-pill">
-            <input type="checkbox" id="toggle-earth-in" checked />
-            <span>🌍 Start: Earth Zoom-In</span>
-          </label>
-          <label class="checkbox-pill">
-            <input type="checkbox" id="toggle-earth-out" />
-            <span>🛰️ End: Earth Zoom-Out</span>
-          </label>
-        </div>
-
-        <div class="colors-row">
-          <label class="color-picker-pill">
-            <span>Covered</span>
-            <input type="color" id="setup-path-color" value="#22c55e" />
-          </label>
-          <label class="color-picker-pill">
-            <span>Road</span>
-            <input type="color" id="setup-border-color" value="#1e293b" />
-          </label>
-        </div>
       </section>
 
       <button type="button" id="btn-launch-studio" class="btn-primary-lg">
@@ -218,13 +131,13 @@
   <!-- STEP 2: INTERACTIVE ROUTE & STOPS PREVIEW SCREEN -->
   <section id="route-preview-screen" class="preview-wrapper hidden">
     <header class="preview-topbar">
-      <button type="button" id="btn-preview-back" class="btn-glass">← Back to Setup</button>
+      <button type="button" id="btn-preview-back" class="btn-glass">← Setup</button>
       <div class="preview-heading-box">
         <span class="badge-pill">Step 2 • Confirm Route & Stops</span>
         <h2 id="preview-route-title">मछलीशहर → जौनपुर</h2>
       </div>
       <button type="button" id="btn-confirm-route-go" class="btn-export">
-        ✓ Confirm Route & Generate Video →
+        ✓ Open Video Studio →
       </button>
     </header>
 
@@ -232,12 +145,12 @@
       <div class="toolbar-group">
         <span class="toolbar-label">Mode:</span>
         <div class="segmented-group compact-seg" id="preview-click-mode">
-          <button type="button" data-clickmode="route" class="seg-btn active">🛣️ Select / Draw Route</button>
-          <button type="button" data-clickmode="stop" class="seg-btn">📍 Add Stop on Road</button>
+          <button type="button" data-clickmode="route" class="seg-btn active">🛣️ Edit Route</button>
+          <button type="button" data-clickmode="stop" class="seg-btn">📍 Add Stop</button>
         </div>
 
         <div class="segmented-group compact-seg" id="route-submode-kids" style="border-color: rgba(0,229,255,0.4);">
-          <button type="button" data-submode="move" class="seg-btn active">✋ Move Map</button>
+          <button type="button" data-submode="move" class="seg-btn active">✋ Move</button>
           <button type="button" data-submode="tap" class="seg-btn">🛣️ Tap Road</button>
           <button type="button" data-submode="draw" class="seg-btn">✏️ Draw Bypass</button>
         </div>
@@ -256,7 +169,7 @@
       <div class="preview-map-wrap">
         <div id="preview-map-container"></div>
         <div id="preview-helper-banner" class="preview-helper-banner">
-          ✋ <b>Move Map</b>: मैप खिसकाकर जगह सेट करें, <b>🛣️ Tap Road</b> से बाहरी सड़क चुनें, या <b>✏️ Draw Bypass</b> से मिसिंग गली जोड़ें
+          ✋ <b>Move</b>: मैप खिसकाएं, <b>🛣️ Tap Road</b> से बाहरी सड़क चुनें, या <b>✏️ Draw Bypass</b> से मिसिंग गली जोड़ें
         </div>
 
         <div id="quick-stop-popover" class="quick-stop-popover hidden">
@@ -273,14 +186,14 @@
       <aside class="preview-sidebar">
         <div class="sidebar-head">
           <h3>चुने हुए स्टॉप्स (<span id="preview-stops-count">0</span>)</h3>
-          <small class="sub-hint">रास्ता बदलने पर जो स्टॉप रास्ते से बाहर होंगे वे अपने आप हट जाएंगे</small>
+          <small class="sub-hint">रास्ता बदलने पर बाहरी स्टॉप अपने आप हट जाएंगे</small>
         </div>
         <div id="preview-stops-list" class="preview-stops-list"></div>
       </aside>
     </div>
   </section>
 
-  <!-- STEP 3: FULLSCREEN VIDEO STUDIO -->
+  <!-- STEP 3: FULLSCREEN VIDEO STUDIO WITH TABBED DOCK -->
   <section id="studio-screen" class="studio-wrapper hidden">
     <div class="studio-topbar">
       <button type="button" id="btn-back-setup" class="btn-glass">← Edit Route</button>
@@ -293,7 +206,6 @@
         <div id="map-container"></div>
         <canvas id="overlay-canvas"></canvas>
 
-        <!-- Clean Integer Speedometer + Mini Progress Bar HUD -->
         <div id="telemetry-hud" class="telemetry-hud">
           <div class="hud-top-row">
             <div class="hud-speed-pill">
@@ -310,57 +222,55 @@
           </div>
         </div>
 
-        <!-- Export Recording Indicator -->
         <div id="recording-pill" class="recording-pill hidden">
           <span class="rec-dot"></span> Encoding MP4... <span id="rec-percent">0%</span>
         </div>
       </div>
     </div>
 
-    <!-- Bottom Live Control Dock -->
+    <!-- Clean Tabbed Bottom Control Dock -->
     <div class="studio-dock">
       <div class="scrubber-row">
         <button type="button" id="btn-play-pause" class="btn-icon">❚❚</button>
         <input type="range" id="timeline-scrubber" min="0" max="1000" value="0" />
         <button type="button" id="btn-replay" class="btn-icon" title="Replay">↻</button>
+        <div class="dock-tabs" id="studio-dock-tabs">
+          <button type="button" data-tab="camera" class="dock-tab-btn active">🎥 Camera</button>
+          <button type="button" data-tab="style" class="dock-tab-btn">🎨 Style</button>
+          <button type="button" data-tab="physics" class="dock-tab-btn">⚙️ Physics</button>
+        </div>
       </div>
 
-      <div class="live-adjust-row">
-        <button type="button" id="btn-live-theme" class="btn-theme-toggle" title="Switch Day/Night">🌙 Night</button>
+      <!-- TAB 1: CAMERA & SPEED -->
+      <div class="dock-tab-panel" id="tab-panel-camera">
         <label class="mini-slider">
-          <span>Max km/h</span>
+          <span>Speed</span>
           <input type="range" id="live-speed" min="5" max="180" step="5" value="60" />
           <strong id="live-speed-val">60</strong>
         </label>
         <label class="mini-slider">
           <span>Zoom</span>
           <input type="range" id="live-zoom" min="9" max="18" step="0.5" value="14" />
-          <strong id="live-zoom-val">14</strong>
+          <strong id="live-zoom-val">14.0</strong>
         </label>
         <label class="mini-slider">
           <span>3D Tilt</span>
           <input type="range" id="live-tilt" min="0" max="65" step="5" value="48" />
           <strong id="live-tilt-val">48°</strong>
         </label>
-        <label class="mini-slider" title="Zoom pulse intensity on major corners">
-          <span>Turn Zoom</span>
-          <input type="range" id="live-turn-zoom" min="0" max="100" step="10" value="40" />
-          <strong id="live-turn-zoom-val">40%</strong>
+        <label class="mini-check">
+          <input type="checkbox" id="live-earth-in" checked />
+          <span>🌍 Zoom-In</span>
         </label>
-        <label class="mini-slider" title="Braking slowdown on corners">
-          <span>Corner Brake</span>
-          <input type="range" id="live-turn-slow" min="0" max="100" step="10" value="55" />
-          <strong id="live-turn-slow-val">55%</strong>
+        <label class="mini-check">
+          <input type="checkbox" id="live-earth-out" />
+          <span>🛰️ Zoom-Out</span>
         </label>
-        <label class="mini-color" title="Bottom-Left Watermark Mode">
-          <span>Stamp</span>
-          <select id="live-wm-mode" style="padding:3px 6px; font-size:11px; border-radius:6px;">
-            <option value="off">Off</option>
-            <option value="date">Date</option>
-            <option value="datetime">Date+Time</option>
-          </select>
-        </label>
-        <input type="text" id="live-wm-text" placeholder="Watermark text..." style="width:115px; padding:4px 7px; font-size:11px; border-radius:6px;" />
+      </div>
+
+      <!-- TAB 2: STYLE & BRANDING -->
+      <div class="dock-tab-panel hidden" id="tab-panel-style">
+        <button type="button" id="btn-live-theme" class="btn-theme-toggle" title="Switch Day/Night">🌙 Night</button>
         <label class="mini-color">
           <span>Covered</span>
           <input type="color" id="live-path-color" value="#22c55e" />
@@ -368,6 +278,40 @@
         <label class="mini-color">
           <span>Road</span>
           <input type="color" id="live-border-color" value="#1e293b" />
+        </label>
+        <label class="mini-color">
+          <span>Stamp</span>
+          <select id="live-wm-mode" style="padding:3px 6px; font-size:11px; border-radius:6px;">
+            <option value="off">Off</option>
+            <option value="date">Date</option>
+            <option value="datetime">Date+Time</option>
+          </select>
+        </label>
+        <input type="text" id="live-wm-text" placeholder="Watermark text..." style="width:130px; padding:4px 8px; font-size:11.5px; border-radius:6px;" />
+      </div>
+
+      <!-- TAB 3: MOTION & STOP PHYSICS -->
+      <div class="dock-tab-panel hidden" id="tab-panel-physics">
+        <label class="mini-slider">
+          <span>Turn Zoom</span>
+          <input type="range" id="live-turn-zoom" min="0" max="100" step="10" value="40" />
+          <strong id="live-turn-zoom-val">40%</strong>
+        </label>
+        <label class="mini-slider">
+          <span>Corner Brake</span>
+          <input type="range" id="live-turn-slow" min="0" max="100" step="10" value="55" />
+          <strong id="live-turn-slow-val">55%</strong>
+        </label>
+        <label class="mini-color">
+          <span>At Stops</span>
+          <select id="live-stop-behavior" style="padding:3px 6px; font-size:11px; border-radius:6px;">
+            <option value="slow">🐢 Slow Crawl</option>
+            <option value="halt">🛑 Brief Halt</option>
+          </select>
+        </label>
+        <label class="mini-color" id="live-halt-wrap">
+          <span>Halt (s)</span>
+          <input type="number" id="live-halt-seconds" min="0.5" max="5" step="0.5" value="1.5" style="width:52px; padding:3px 5px; font-size:11px;" />
         </label>
       </div>
     </div>
@@ -379,11 +323,11 @@
       <div class="picker-header">
         <div>
           <h3 id="picker-modal-title">📍 Pick Exact Location on Map</h3>
-          <p class="sub-hint" id="picker-place-name">नज़दीकी कस्बा/बाज़ार खोजें या Google Maps लिंक पेस्ट करें, फिर पिन ड्रैग करके सटीक जगह लॉक करें</p>
+          <p class="sub-hint" id="picker-place-name">नज़दीकी कस्बा/बाज़ार खोजें या Google Maps लिंक पेस्ट करें, फिर पिन ड्रैग करके लॉक करें</p>
         </div>
         <div class="picker-top-controls">
           <div class="segmented-group compact-seg" id="picker-layer-selector">
-            <button type="button" data-layer="hybrid" class="seg-btn active">🛰️ Hybrid</button>
+            <button type="button" data-layer="hybrid" class="seg-btn active">🛰️ Satellite</button>
             <button type="button" data-layer="street" class="seg-btn">🗺️ Street</button>
           </div>
           <span id="picker-coords-readout" class="picker-coords-pill">25.74640, 82.68370</span>
@@ -391,7 +335,7 @@
       </div>
 
       <div class="picker-search-bar">
-        <input type="text" id="picker-search-input" placeholder="कस्बा/बाज़ार (जैसे: सिकरारा, मछलीशहर) या Google Maps लिंक पेस्ट करके Find दबाएं..." autocomplete="off" />
+        <input type="text" id="picker-search-input" placeholder="कस्बा/बाज़ार (जैसे: सिकरारा, मछलीशहर) या Google Maps लिंक पेस्ट करें..." autocomplete="off" />
         <button type="button" id="btn-picker-search" class="btn-secondary">🔍 Find</button>
       </div>
 
@@ -430,7 +374,5 @@
   <script src="./map-engine.js"></script>
   <script src="./exporter.js"></script>
   <script src="./app.js"></script>
-</body>
-</html>
 </body>
 </html>
