@@ -1,6 +1,5 @@
 (function () {
   const STORAGE_KEY = 'mapstudio_pro_state_v7';
-  const searchCache = new Map();
 
   const defaultState = {
     start: {
@@ -27,7 +26,7 @@
     tilt: 48,
     turnZoomIntensity: 40,
     turnSlowIntensity: 55,
-    watermarkMode: 'off', // 'off' | 'date' | 'datetime'
+    watermarkMode: 'off',
     watermarkText: '',
     earthZoomIn: true,
     earthZoomOut: false,
@@ -46,7 +45,6 @@
   let pickerSelectedCoords = { lat: 25.7464, lng: 82.6837 };
   let pickerDetectedName = '';
   let pickerSuggestionsEl = null;
-  let pickerSearchTimer = null;
 
   const els = {
     setupScreen: document.getElementById('setup-screen'),
@@ -148,9 +146,7 @@
         end: { ...appState.end, pinPhotoDataUrl: null }
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
-    } catch (e) {
-      console.warn('Storage save skipped:', e);
-    }
+    } catch {}
   }
 
   function showToast(msg, duration = 3000) {
@@ -224,15 +220,12 @@
     document.querySelectorAll('#mode-selector .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === appState.mode);
     });
-
     document.querySelectorAll('#ratio-selector .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.ratio === appState.ratio);
     });
-
     document.querySelectorAll('#theme-selector .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.theme === appState.theme);
     });
-
     document.querySelectorAll('#stop-behavior-selector .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.behavior === appState.stopBehavior);
     });
@@ -241,11 +234,10 @@
     renderStopsList();
   }
 
-  // Destination Pin Photo Upload Handler
+  // Destination Pin Photo Upload
   els.endPinPhotoInput.addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = () => {
       appState.end.pinPhotoDataUrl = reader.result;
@@ -263,6 +255,7 @@
     els.btnClearPinPhoto.classList.add('hidden');
   });
 
+  // Map Pin Picker
   async function updatePickerLocationDetails(lat, lng) {
     pickerSelectedCoords = { lat, lng };
     els.pickerCoordsReadout.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
@@ -314,6 +307,14 @@
     }
   }
 
+  function jumpPickerTo(lat, lng, zoom = 15) {
+    if (!pickerMap) return;
+    pickerMap.flyTo({ center: [lng, lat], zoom });
+    pickerMarker.setLngLat([lng, lat]);
+    updatePickerLocationDetails(lat, lng);
+    if (pickerSuggestionsEl) pickerSuggestionsEl.classList.add('hidden');
+  }
+
   function openMapPicker(type) {
     pickerTargetType = type;
     pickerDetectedName = '';
@@ -322,7 +323,6 @@
 
     const existing = appState[type];
     const other = type === 'start' ? appState.end : appState.start;
-
     const initLat = existing.lat || other.lat || 25.7464;
     const initLng = existing.lng || other.lng || 82.6837;
 
@@ -387,6 +387,25 @@
         pickerMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
         updatePickerLocationDetails(e.lngLat.lat, e.lngLat.lng);
       });
+
+      // Attach smart autocomplete inside Map Picker search bar
+      const bar = els.pickerSearchInput.parentElement;
+      pickerSuggestionsEl = document.createElement('div');
+      pickerSuggestionsEl.className = 'suggestions-list hidden';
+      bar.appendChild(pickerSuggestionsEl);
+
+      window.PlaceSearch.attachAutocomplete({
+        inputEl: els.pickerSearchInput,
+        listEl: pickerSuggestionsEl,
+        getBiasCoords: () => {
+          const c = pickerMap ? pickerMap.getCenter() : { lat: 25.75, lng: 82.68 };
+          return { lat: c.lat, lng: c.lng };
+        },
+        onSelect: (item) => {
+          els.pickerSearchInput.value = item.label;
+          jumpPickerTo(item.lat, item.lng, 16);
+        }
+      });
     } else {
       setTimeout(() => {
         pickerMap.resize();
@@ -396,102 +415,6 @@
     }
   }
 
-  function ensurePickerSuggestionsBox() {
-    if (pickerSuggestionsEl) return pickerSuggestionsEl;
-    const bar = els.pickerSearchInput.parentElement;
-    pickerSuggestionsEl = document.createElement('div');
-    pickerSuggestionsEl.className = 'suggestions-list hidden';
-    bar.appendChild(pickerSuggestionsEl);
-    return pickerSuggestionsEl;
-  }
-
-  async function queryIndianPlaces(queryText) {
-    const results = [];
-    const seen = new Set();
-
-    try {
-      const pUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(queryText)}&lat=25.75&lon=82.68&limit=6`;
-      const pRes = await fetch(pUrl);
-      const pData = await pRes.json();
-      for (const f of pData.features || []) {
-        const props = f.properties || {};
-        const [lng, lat] = f.geometry.coordinates;
-        const name = props.name || '';
-        const district = props.county || props.city || '';
-        const state = props.state || '';
-        const label = [name, district !== name ? district : '', state].filter(Boolean).join(', ');
-        const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
-        if (label && !seen.has(key)) {
-          seen.add(key);
-          results.push({ label, lat, lng, isIndia: (props.countrycode || '').toUpperCase() === 'IN' });
-        }
-      }
-    } catch {}
-
-    try {
-      const nUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=5&q=${encodeURIComponent(queryText)}`;
-      const nRes = await fetch(nUrl);
-      const nData = await nRes.json();
-      for (const item of Array.isArray(nData) ? nData : []) {
-        const lat = parseFloat(item.lat);
-        const lng = parseFloat(item.lon);
-        const shortLabel = item.display_name.split(',').slice(0, 3).join(', ').trim();
-        const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
-        if (shortLabel && !seen.has(key)) {
-          seen.add(key);
-          results.push({ label: shortLabel, lat, lng, isIndia: true });
-        }
-      }
-    } catch {}
-
-    results.sort((a, b) => {
-      if (a.isIndia !== b.isIndia) return a.isIndia ? -1 : 1;
-      return Math.hypot(a.lat - 25.75, a.lng - 82.68) - Math.hypot(b.lat - 25.75, b.lng - 82.68);
-    });
-
-    return results.slice(0, 6);
-  }
-
-  function jumpPickerTo(lat, lng, zoom = 15) {
-    if (!pickerMap) return;
-    pickerMap.flyTo({ center: [lng, lat], zoom });
-    pickerMarker.setLngLat([lng, lat]);
-    updatePickerLocationDetails(lat, lng);
-    if (pickerSuggestionsEl) pickerSuggestionsEl.classList.add('hidden');
-  }
-
-  els.pickerSearchInput.addEventListener('input', () => {
-    const q = els.pickerSearchInput.value.trim();
-    const box = ensurePickerSuggestionsBox();
-    clearTimeout(pickerSearchTimer);
-
-    if (q.length < 2) {
-      box.classList.add('hidden');
-      return;
-    }
-
-    pickerSearchTimer = setTimeout(async () => {
-      const places = await queryIndianPlaces(q);
-      if (!places.length) {
-        box.classList.add('hidden');
-        return;
-      }
-      box.innerHTML = '';
-      places.forEach((p) => {
-        const div = document.createElement('div');
-        div.className = 'suggestion-item';
-        div.textContent = p.label;
-        div.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          els.pickerSearchInput.value = p.label;
-          jumpPickerTo(p.lat, p.lng, 15);
-        });
-        box.appendChild(div);
-      });
-      box.classList.remove('hidden');
-    }, 150);
-  });
-
   async function searchInsidePicker() {
     const q = els.pickerSearchInput.value.trim();
     if (!q || !pickerMap) return;
@@ -499,7 +422,7 @@
     els.btnPickerSearch.disabled = true;
     els.btnPickerSearch.textContent = '⏳...';
     try {
-      if (hasSpecialFormat(q)) {
+      if (window.PlaceSearch.hasSpecialFormat(q)) {
         const res = await fetch('/api/resolve', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -512,11 +435,12 @@
         }
       }
 
-      const places = await queryIndianPlaces(q);
+      const c = pickerMap.getCenter();
+      const places = await window.PlaceSearch.searchPlaces(q, { lat: c.lat, lng: c.lng });
       if (places.length > 0) {
-        jumpPickerTo(places[0].lat, places[0].lng, 15);
+        jumpPickerTo(places[0].lat, places[0].lng, 16);
       } else {
-        showToast('यह स्थान नहीं मिला, कृपया नज़दीकी कस्बे का नाम लिखें');
+        showToast('यह स्थान नहीं मिला, कृपया नज़दीकी गाँव या बाज़ार का नाम लिखें');
       }
     } catch {
       showToast('Search failed');
@@ -544,10 +468,7 @@
 
   els.btnPickStart.addEventListener('click', () => openMapPicker('start'));
   els.btnPickEnd.addEventListener('click', () => openMapPicker('end'));
-
-  els.btnCancelPicker.addEventListener('click', () => {
-    els.mapPickerModal.classList.add('hidden');
-  });
+  els.btnCancelPicker.addEventListener('click', () => els.mapPickerModal.classList.add('hidden'));
 
   els.btnConfirmPicker.addEventListener('click', () => {
     const { lat, lng } = pickerSelectedCoords;
@@ -577,15 +498,6 @@
     }
   });
 
-  function hasSpecialFormat(text) {
-    return (
-      /^https?:\/\//i.test(text) ||
-      /maps\.app\.goo\.gl|google\.com\/maps|goo\.gl\/maps/i.test(text) ||
-      /^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/.test(text) ||
-      /\b[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}\b/i.test(text)
-    );
-  }
-
   async function resolveLocationInput(rawText, type) {
     const text = rawText.trim();
     if (!text) return null;
@@ -594,149 +506,81 @@
     statusEl.textContent = 'Locking exact coordinates...';
 
     try {
-      const res = await fetch('/api/resolve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: text })
-      });
-      const data = await res.json();
-      if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
-        appState[type].lat = data.lat;
-        appState[type].lng = data.lng;
-        appState[type].query = text;
-        statusEl.textContent = `Exact Pin (${data.source || 'pin'}): ${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
-        saveState();
-        return { lat: data.lat, lng: data.lng };
-      } else {
-        statusEl.textContent = data.error || 'Location not found';
-        showToast(data.error || 'सटीक स्थान नहीं मिला — Pick on Map बटन का उपयोग करें');
-        return null;
+      if (window.PlaceSearch.hasSpecialFormat(text)) {
+        const res = await fetch('/api/resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: text })
+        });
+        const data = await res.json();
+        if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
+          appState[type].lat = data.lat;
+          appState[type].lng = data.lng;
+          appState[type].query = text;
+          statusEl.textContent = `Exact Pin (${data.source || 'pin'}): ${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
+          saveState();
+          return { lat: data.lat, lng: data.lng };
+        }
       }
+
+      const bias =
+        type === 'end' && appState.start.lat
+          ? { lat: appState.start.lat, lng: appState.start.lng }
+          : { lat: 25.75, lng: 82.68 };
+      const places = await window.PlaceSearch.searchPlaces(text, bias);
+      if (places.length > 0) {
+        const best = places[0];
+        appState[type].lat = best.lat;
+        appState[type].lng = best.lng;
+        appState[type].query = best.label;
+        statusEl.textContent = `${best.lat.toFixed(5)}, ${best.lng.toFixed(5)}`;
+        saveState();
+        return { lat: best.lat, lng: best.lng };
+      }
+
+      statusEl.textContent = 'Location not found — Pick on Map का उपयोग करें';
+      return null;
     } catch {
       statusEl.textContent = 'Network error resolving location';
-      showToast('Network error while resolving location');
       return null;
     }
   }
 
-  function renderSuggestionItems(features, inputEl, listEl, type) {
-    if (!features || !features.length) {
-      listEl.classList.add('hidden');
-      return;
-    }
-
-    listEl.innerHTML = '';
-    features.forEach((f) => {
-      const props = f.properties || {};
-      const name = props.name || '';
-      const district = props.county || props.city || '';
-      const state = props.state || '';
-      const country = props.country || '';
-      const display = [name, district !== name ? district : '', state, country]
-        .filter(Boolean)
-        .join(', ');
-
-      const div = document.createElement('div');
-      div.className = 'suggestion-item';
-      div.textContent = display;
-      div.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        const [lng, lat] = f.geometry.coordinates;
-        appState[type].query = display;
-        appState[type].lat = lat;
-        appState[type].lng = lng;
-        inputEl.value = display;
-
-        const labelEl = type === 'start' ? els.startLabel : els.endLabel;
-        if (!labelEl.value.trim()) {
-          labelEl.value = name;
-          appState[type].label = name;
-        }
-
-        const statusEl = type === 'start' ? els.startStatus : els.endStatus;
-        statusEl.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-        listEl.classList.add('hidden');
-        saveState();
-      });
-      listEl.appendChild(div);
-    });
-
-    listEl.classList.remove('hidden');
-  }
-
-  function attachAutocomplete(inputEl, listEl, type) {
-    let debounceTimer;
-    let activeController = null;
+  function setupMainLocationAutocomplete(inputEl, listEl, type) {
     const statusEl = type === 'start' ? els.startStatus : els.endStatus;
+    const labelEl = type === 'start' ? els.startLabel : els.endLabel;
 
-    inputEl.addEventListener('paste', () => {
-      appState[type].lat = null;
-      appState[type].lng = null;
-      statusEl.textContent = 'Resolving pasted location...';
-      els.distanceResult.textContent = 'कुल दूरी: -- km';
-
-      setTimeout(() => {
-        const val = inputEl.value.trim();
+    window.PlaceSearch.attachAutocomplete({
+      inputEl,
+      listEl,
+      getBiasCoords: () =>
+        type === 'end' && appState.start.lat
+          ? { lat: appState.start.lat, lng: appState.start.lng }
+          : { lat: 25.75, lng: 82.68 },
+      onRawInput: (val) => {
         appState[type].query = val;
-        listEl.classList.add('hidden');
+        appState[type].lat = null;
+        appState[type].lng = null;
+        statusEl.textContent = val ? 'Pending selection...' : 'Location not set';
+      },
+      onSpecialFormat: (val) => {
         resolveLocationInput(val, type);
-      }, 25);
-    });
-
-    inputEl.addEventListener('input', () => {
-      const val = inputEl.value.trim();
-      appState[type].query = val;
-      appState[type].lat = null;
-      appState[type].lng = null;
-      statusEl.textContent = val ? 'Pending location lookup...' : 'Location not set';
-      clearTimeout(debounceTimer);
-
-      if (!val || val.length < 2) {
-        listEl.classList.add('hidden');
-        return;
-      }
-
-      if (hasSpecialFormat(val)) {
-        listEl.classList.add('hidden');
-        resolveLocationInput(val, type);
-        return;
-      }
-
-      const cacheKey = val.toLowerCase();
-      if (searchCache.has(cacheKey)) {
-        renderSuggestionItems(searchCache.get(cacheKey), inputEl, listEl, type);
-        return;
-      }
-
-      debounceTimer = setTimeout(async () => {
-        if (activeController) activeController.abort();
-        activeController = new AbortController();
-
-        try {
-          const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(val)}&lat=25.75&lon=82.68&limit=6`;
-          const res = await fetch(url, { signal: activeController.signal });
-          const data = await res.json();
-          const features = (data.features || []).sort((a, b) => {
-            const aInd = (a.properties?.countrycode || '').toUpperCase() === 'IN' ? 0 : 1;
-            const bInd = (b.properties?.countrycode || '').toUpperCase() === 'IN' ? 0 : 1;
-            if (aInd !== bInd) return aInd - bInd;
-            const [lngA, latA] = a.geometry.coordinates;
-            const [lngB, latB] = b.geometry.coordinates;
-            return Math.hypot(latA - 25.75, lngA - 82.68) - Math.hypot(latB - 25.75, lngB - 82.68);
-          });
-
-          searchCache.set(cacheKey, features);
-          renderSuggestionItems(features, inputEl, listEl, type);
-        } catch (err) {
-          if (err.name !== 'AbortError') {
-            listEl.classList.add('hidden');
-          }
+      },
+      onSelect: (item) => {
+        appState[type].query = item.label;
+        appState[type].lat = item.lat;
+        appState[type].lng = item.lng;
+        inputEl.value = item.label;
+        if (!labelEl.value.trim() && item.name) {
+          labelEl.value = item.name;
+          appState[type].label = item.name;
         }
-      }, 90);
+        statusEl.textContent = `${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`;
+        saveState();
+      }
     });
 
     inputEl.addEventListener('blur', () => {
-      setTimeout(() => listEl.classList.add('hidden'), 180);
       if (inputEl.value.trim() && (!appState[type].lat || !appState[type].lng)) {
         resolveLocationInput(inputEl.value, type);
       }
@@ -758,24 +602,21 @@
 
     els.stopsContainer.querySelectorAll('.stop-name-input').forEach((inp) => {
       inp.addEventListener('input', (e) => {
-        const i = Number(e.target.dataset.idx);
-        appState.stops[i].name = e.target.value;
+        appState.stops[Number(e.target.dataset.idx)].name = e.target.value;
         saveState();
       });
     });
 
     els.stopsContainer.querySelectorAll('.stop-km-input').forEach((inp) => {
       inp.addEventListener('input', (e) => {
-        const i = Number(e.target.dataset.idx);
-        appState.stops[i].kmFromDest = parseFloat(e.target.value) || 0;
+        appState.stops[Number(e.target.dataset.idx)].kmFromDest = parseFloat(e.target.value) || 0;
         saveState();
       });
     });
 
     els.stopsContainer.querySelectorAll('.btn-remove-stop').forEach((btn) => {
       btn.addEventListener('click', (e) => {
-        const i = Number(e.target.dataset.idx);
-        appState.stops.splice(i, 1);
+        appState.stops.splice(Number(e.target.dataset.idx), 1);
         renderStopsList();
         saveState();
       });
@@ -784,32 +625,20 @@
 
   function parseAndApplyStopsTable(rawText) {
     if (!rawText || !rawText.trim()) return 0;
-
-    const lines = rawText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-
+    const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const parsed = [];
-    for (const line of lines) {
-      if (/^(stop|name|place|स्टॉप)/i.test(line) && /(distance|km|दूरी)/i.test(line)) {
-        continue;
-      }
 
+    for (const line of lines) {
+      if (/^(stop|name|place|स्टॉप)/i.test(line) && /(distance|km|दूरी)/i.test(line)) continue;
       let parts = line.split(/\t|\|/).map((s) => s.trim()).filter(Boolean);
       if (parts.length < 2) {
         const match = line.match(/^(.+?)[\s,\-–—:]+(\d+(?:\.\d+)?)\s*(?:km|किलोमीटर|किमी)?$/i);
-        if (match) {
-          parts = [match[1].trim(), match[2]];
-        }
+        if (match) parts = [match[1].trim(), match[2]];
       }
-
       if (parts.length >= 2) {
         const name = parts[0].replace(/^[\d.)\-•]+\s*/, '').trim();
         const km = parseFloat(parts[1].replace(/[^\d.]/g, ''));
-        if (name && !Number.isNaN(km)) {
-          parsed.push({ name, kmFromDest: km });
-        }
+        if (name && !Number.isNaN(km)) parsed.push({ name, kmFromDest: km });
       }
     }
 
@@ -827,22 +656,14 @@
   els.btnPasteStops.addEventListener('click', async () => {
     try {
       const clipText = await navigator.clipboard.readText();
-      if (clipText && clipText.trim()) {
-        const count = parseAndApplyStopsTable(clipText);
-        if (count > 0) return;
-      }
-    } catch {
-      // Fallback modal
-    }
+      if (clipText && clipText.trim() && parseAndApplyStopsTable(clipText) > 0) return;
+    } catch {}
     els.pasteTextarea.value = '';
     els.pasteModal.classList.remove('hidden');
     els.pasteTextarea.focus();
   });
 
-  els.btnCancelPaste.addEventListener('click', () => {
-    els.pasteModal.classList.add('hidden');
-  });
-
+  els.btnCancelPaste.addEventListener('click', () => els.pasteModal.classList.add('hidden'));
   els.btnApplyPaste.addEventListener('click', () => {
     parseAndApplyStopsTable(els.pasteTextarea.value);
     els.pasteModal.classList.add('hidden');
@@ -851,19 +672,16 @@
   async function ensureBothEndpointsResolved() {
     const startText = els.startQuery.value.trim();
     const endText = els.endQuery.value.trim();
-
     if (!startText || !endText) {
       showToast('कृपया Starting और Destination location दोनों भरें');
       return false;
     }
-
     if (!appState.start.lat || !appState.start.lng || appState.start.query !== startText) {
       await resolveLocationInput(startText, 'start');
     }
     if (!appState.end.lat || !appState.end.lng || appState.end.query !== endText) {
       await resolveLocationInput(endText, 'end');
     }
-
     return Boolean(appState.start.lat && appState.end.lat);
   }
 
@@ -876,11 +694,9 @@
 
     if (appState.mode === 'flight') {
       const line = turf.greatCircle(turf.point(startPt), turf.point(endPt), { npoints: 180 });
-      const coords = line.geometry.coordinates;
-      const distKm = turf.length(line, { units: 'kilometers' });
-      appState.routeCoords = coords;
-      appState.totalDistanceKm = distKm;
-      els.distanceResult.textContent = `कुल हवाई दूरी: ${Math.round(distKm)} km`;
+      appState.routeCoords = line.geometry.coordinates;
+      appState.totalDistanceKm = turf.length(line, { units: 'kilometers' });
+      els.distanceResult.textContent = `कुल हवाई दूरी: ${Math.round(appState.totalDistanceKm)} km`;
       saveState();
       return true;
     }
@@ -892,33 +708,26 @@
       els.distanceResult.textContent = 'Calculating...';
       const res = await fetch(url);
       const data = await res.json();
-
       if (data.routes && data.routes.length > 0) {
-        const route = data.routes[0];
-        appState.routeCoords = route.geometry.coordinates;
-        appState.totalDistanceKm = route.distance / 1000;
+        appState.routeCoords = data.routes[0].geometry.coordinates;
+        appState.totalDistanceKm = data.routes[0].distance / 1000;
         els.distanceResult.textContent = `कुल दूरी: ${Math.round(appState.totalDistanceKm)} km`;
         saveState();
         return true;
       }
-    } catch (err) {
-      console.warn('OSRM fallback to straight line:', err);
-    }
+    } catch {}
 
     const fallbackLine = turf.lineString([startPt, endPt]);
-    const distKm = turf.length(fallbackLine, { units: 'kilometers' });
     appState.routeCoords = [startPt, endPt];
-    appState.totalDistanceKm = distKm;
-    els.distanceResult.textContent = `कुल दूरी: ${Math.round(distKm)} km`;
+    appState.totalDistanceKm = turf.length(fallbackLine, { units: 'kilometers' });
+    els.distanceResult.textContent = `कुल दूरी: ${Math.round(appState.totalDistanceKm)} km`;
     saveState();
     return true;
   }
 
   els.btnAiStops.addEventListener('click', async () => {
     if (appState.mode === 'flight') return;
-
-    const ok = await computeRouteAndDistance();
-    if (!ok) return;
+    if (!(await computeRouteAndDistance())) return;
 
     const startName = appState.start.label.trim() || appState.start.query.split(',')[0] || 'Start';
     const endName = appState.end.label.trim() || appState.end.query.split(',')[0] || 'Jaunpur';
@@ -942,11 +751,8 @@
           maxStops
         })
       });
-
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'AI stops generation failed');
-      }
+      if (!res.ok) throw new Error(data.error || 'AI stops generation failed');
 
       const aiStops = data.stops || [];
       if (!aiStops.length) {
@@ -965,8 +771,8 @@
     }
   });
 
-  attachAutocomplete(els.startQuery, els.startSuggestions, 'start');
-  attachAutocomplete(els.endQuery, els.endSuggestions, 'end');
+  setupMainLocationAutocomplete(els.startQuery, els.startSuggestions, 'start');
+  setupMainLocationAutocomplete(els.endQuery, els.endSuggestions, 'end');
 
   els.startLabel.addEventListener('input', () => {
     appState.start.label = els.startLabel.value;
@@ -979,7 +785,6 @@
   });
 
   els.btnCalcDistance.addEventListener('click', computeRouteAndDistance);
-
   els.btnAddStop.addEventListener('click', () => {
     appState.stops.push({ name: '', kmFromDest: '' });
     renderStopsList();
@@ -1101,7 +906,6 @@
     showToast('Settings reset to default');
   });
 
-  // Read every live control dock value into appState so export is 100% WYSIWYG
   function syncLiveControlsToState() {
     appState.maxSpeed = Number(els.liveSpeed.value) || appState.maxSpeed;
     appState.routeZoom = Number(els.liveZoom.value) || appState.routeZoom;
@@ -1113,9 +917,7 @@
     appState.pathColor = els.livePathColor.value;
     appState.borderColor = els.liveBorderColor.value;
     saveState();
-    if (window.MapEngine) {
-      window.MapEngine.updateConfig(appState);
-    }
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
   }
 
   function launchVideoStudioWithState(confirmedState) {
@@ -1124,7 +926,6 @@
     saveState();
 
     els.studioHeading.textContent = `${appState.start.displayLabel} → ${appState.end.displayLabel}`;
-
     els.videoFrame.className = 'video-frame';
     if (appState.ratio === '9:16') els.videoFrame.classList.add('ratio-9-16');
     else if (appState.ratio === '16:9') els.videoFrame.classList.add('ratio-16-9');
@@ -1150,9 +951,7 @@
     els.previewScreen.classList.add('hidden');
     els.studioScreen.classList.remove('hidden');
 
-    if (window.MapEngine) {
-      window.MapEngine.init(appState);
-    }
+    if (window.MapEngine) window.MapEngine.init(appState);
   }
 
   els.btnLaunchStudio.addEventListener('click', async () => {
@@ -1162,21 +961,14 @@
     const ok = await ensureBothEndpointsResolved();
     els.btnLaunchStudio.disabled = false;
     els.btnLaunchStudio.textContent = 'Preview Route & Mark Stops →';
-
     if (!ok) return;
 
-    const startDisplay = appState.start.label.trim() || appState.start.query.split(',')[0] || 'Start';
-    const endDisplay = appState.end.label.trim() || appState.end.query.split(',')[0] || 'जौनपुर';
-
-    appState.start.displayLabel = startDisplay;
-    appState.end.displayLabel = endDisplay;
+    appState.start.displayLabel = appState.start.label.trim() || appState.start.query.split(',')[0] || 'Start';
+    appState.end.displayLabel = appState.end.label.trim() || appState.end.query.split(',')[0] || 'जौनपुर';
 
     els.setupScreen.classList.add('hidden');
-
     if (window.RoutePreview) {
-      window.RoutePreview.open(appState, (confirmedState) => {
-        launchVideoStudioWithState(confirmedState);
-      });
+      window.RoutePreview.open(appState, (confirmedState) => launchVideoStudioWithState(confirmedState));
     } else {
       await computeRouteAndDistance();
       launchVideoStudioWithState(appState);
@@ -1187,9 +979,7 @@
     if (window.MapEngine) window.MapEngine.pause();
     els.studioScreen.classList.add('hidden');
     if (window.RoutePreview) {
-      window.RoutePreview.open(appState, (confirmedState) => {
-        launchVideoStudioWithState(confirmedState);
-      });
+      window.RoutePreview.open(appState, (confirmedState) => launchVideoStudioWithState(confirmedState));
     } else {
       els.setupScreen.classList.remove('hidden');
     }
@@ -1274,9 +1064,7 @@
 
   els.btnExportVideo.addEventListener('click', () => {
     syncLiveControlsToState();
-    if (window.VideoExporter) {
-      window.VideoExporter.startExport(appState);
-    }
+    if (window.VideoExporter) window.VideoExporter.startExport(appState);
   });
 
   hydrateUI();
