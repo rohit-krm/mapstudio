@@ -160,7 +160,7 @@
         </div>
       </section>
 
-      <!-- Turn Dynamics Controls (Balanced Turn Zoom & Braking) -->
+      <!-- Turn Dynamics Controls -->
       <section class="controls-grid" style="margin-top:-4px;">
         <div class="control-group">
           <label for="setup-turn-zoom">Turn Zoom Pulse: <strong id="setup-turn-zoom-val">40%</strong></label>
@@ -173,8 +173,25 @@
         </div>
       </section>
 
+      <!-- Bottom-Left Export Watermark Settings -->
+      <section class="controls-grid" style="margin-top:-2px; padding:10px 12px; background:rgba(255,255,255,0.02); border:1px solid var(--border-subtle); border-radius:12px;">
+        <div class="control-group">
+          <label>Export Watermark (Bottom-Left)</label>
+          <div class="segmented-group compact-seg" id="watermark-mode-selector">
+            <button type="button" data-wmmode="off" class="seg-btn active">🚫 Off</button>
+            <button type="button" data-wmmode="date" class="seg-btn">📅 Date Only</button>
+            <button type="button" data-wmmode="datetime" class="seg-btn">🕒 Date + Time</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label for="setup-wm-text">Custom Watermark Text (Optional)</label>
+          <input type="text" id="setup-wm-text" placeholder="जैसे: @jaunpurkilife या MapStudio..." autocomplete="off" />
+        </div>
+      </section>
+
       <!-- Toggles & Colors -->
-      <section class="bottom-options">
+      <section class="bottom-options" style="margin-top:12px;">
         <div class="toggles-row">
           <label class="checkbox-pill">
             <input type="checkbox" id="toggle-earth-in" checked />
@@ -217,7 +234,6 @@
       </button>
     </header>
 
-    <!-- Clean 2-Option Toolbar + 3 Child Controls under Select / Draw Route -->
     <div class="preview-toolbar">
       <div class="toolbar-group">
         <span class="toolbar-label">Mode:</span>
@@ -342,6 +358,15 @@
           <input type="range" id="live-turn-slow" min="0" max="100" step="10" value="55" />
           <strong id="live-turn-slow-val">55%</strong>
         </label>
+        <label class="mini-color" title="Bottom-Left Watermark Mode">
+          <span>Stamp</span>
+          <select id="live-wm-mode" style="padding:3px 6px; font-size:11px; border-radius:6px;">
+            <option value="off">Off</option>
+            <option value="date">Date</option>
+            <option value="datetime">Date+Time</option>
+          </select>
+        </label>
+        <input type="text" id="live-wm-text" placeholder="Watermark text..." style="width:115px; padding:4px 7px; font-size:11px; border-radius:6px;" />
         <label class="mini-color">
           <span>Covered</span>
           <input type="color" id="live-path-color" value="#22c55e" />
