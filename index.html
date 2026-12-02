@@ -197,18 +197,26 @@
     <!-- Route Selector & Click-Mode Toolbar -->
     <div class="preview-toolbar">
       <div class="toolbar-group">
-        <span class="toolbar-label">Map Click Mode:</span>
+        <span class="toolbar-label">1. Action:</span>
         <div class="segmented-group compact-seg" id="preview-click-mode">
-          <button type="button" data-clickmode="via" class="seg-btn active">🛣️ Bend Route (Via Road)</button>
+          <button type="button" data-clickmode="route" class="seg-btn active">🛣️ Select / Draw Route</button>
           <button type="button" data-clickmode="stop" class="seg-btn">📍 Add Stop on Road</button>
+        </div>
+      </div>
+
+      <div class="toolbar-group" id="routing-engine-wrap">
+        <span class="toolbar-label">2. Path Style:</span>
+        <div class="segmented-group compact-seg" id="preview-routing-type">
+          <button type="button" data-routetype="auto" class="seg-btn active">Auto Road</button>
+          <button type="button" data-routetype="draw" class="seg-btn">✏️ Draw Path (Direct)</button>
         </div>
       </div>
 
       <div id="alt-routes-bar" class="alt-routes-bar"></div>
 
       <div class="toolbar-actions">
-        <button type="button" id="btn-undo-via" class="btn-ghost-sm" title="Undo last route bend">↶ Undo Bend</button>
-        <button type="button" id="btn-clear-via" class="btn-ghost-sm" title="Reset to default route">✕ Reset Bends</button>
+        <button type="button" id="btn-undo-via" class="btn-ghost-sm" title="Undo last point">↶ Undo</button>
+        <button type="button" id="btn-clear-via" class="btn-ghost-sm" title="Reset route points">✕ Reset</button>
         <span id="preview-dist-pill" class="distance-badge">कुल दूरी: -- km</span>
       </div>
     </div>
@@ -218,7 +226,7 @@
       <div class="preview-map-wrap">
         <div id="preview-map-container"></div>
         <div id="preview-helper-banner" class="preview-helper-banner">
-          💡 अपनी पसंद की सड़क से रास्ता मोड़ने के लिए उस सड़क पर क्लिक करें
+          🛣️ Auto Road: मेन रोड मोड़ने के लिए क्लिक करें, या गाँव की गली के लिए ऊपर <b>✏️ Draw Path (Direct)</b> चुनें
         </div>
 
         <!-- Inline Quick Stop Name Popover when user clicks on route -->
@@ -236,7 +244,7 @@
       <aside class="preview-sidebar">
         <div class="sidebar-head">
           <h3>चुने हुए स्टॉप्स (<span id="preview-stops-count">0</span>)</h3>
-          <small class="sub-hint">सड़क पर क्लिक करके सीधे स्टॉप जोड़ें या यहाँ एडिट करें</small>
+          <small class="sub-hint">रास्ता बदलने पर जो स्टॉप रास्ते से बाहर होंगे वे अपने आप हट जाएंगे</small>
         </div>
         <div id="preview-stops-list" class="preview-stops-list"></div>
       </aside>
