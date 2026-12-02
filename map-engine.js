@@ -18,10 +18,16 @@
   let destinationPhotoImg = null;
   let onCompleteCallback = null;
 
-  // Brief Halt runtime state
   let activeHaltStopIdx = -1;
   let haltRemainingSec = 0;
   let completedHaltIndices = new Set();
+
+  let latestTelemetry = {
+    speedKmh: 0,
+    coveredKm: 0,
+    totalKm: 0,
+    travelFrac: 0
+  };
 
   const overlayCanvas = document.getElementById('overlay-canvas');
   const ctx = overlayCanvas.getContext('2d');
@@ -32,16 +38,6 @@
   const hudProgressFill = document.getElementById('hud-progress-fill');
   const hudProgressDot = document.getElementById('hud-progress-dot');
   const scrubber = document.getElementById('timeline-scrubber');
-
-  function roundRect(c, x, y, w, h, r) {
-    c.beginPath();
-    c.moveTo(x + r, y);
-    c.arcTo(x + w, y, x + w, y + h, r);
-    c.arcTo(x + w, y + h, x, y + h, r);
-    c.arcTo(x, y + h, x, y, r);
-    c.arcTo(x, y, x + w, y, r);
-    c.closePath();
-  }
 
   function getMapStyle() {
     const isNight = state && state.theme === 'night';
@@ -68,9 +64,7 @@
         {
           id: 'base-backdrop',
           type: 'background',
-          paint: {
-            'background-color': isNight ? '#060c18' : '#0f1c14'
-          }
+          paint: { 'background-color': isNight ? '#060c18' : '#0f1c14' }
         },
         {
           id: 'satellite-base',
@@ -135,9 +129,7 @@
     preloadDestinationPhoto();
     buildRouteData();
 
-    if (hudTotal) {
-      hudTotal.textContent = Math.round(totalKm);
-    }
+    if (hudTotal) hudTotal.textContent = Math.round(totalKm);
 
     if (map) {
       map.remove();
@@ -214,11 +206,7 @@
     const isRoadVehicle = state.mode === 'car' || state.mode === 'bus' || state.mode === 'bike';
     const isNight = state.theme === 'night';
 
-    map.addSource('full-route', {
-      type: 'geojson',
-      data: routeLine
-    });
-
+    map.addSource('full-route', { type: 'geojson', data: routeLine });
     map.addSource('active-route', {
       type: 'geojson',
       data: turf.lineString([state.routeCoords[0], state.routeCoords[0]])
@@ -356,7 +344,6 @@
     resizeOverlay();
   });
 
-  // Core simulation step used by both live playback and deterministic 60fps MP4 export
   function advanceSimulation(dt) {
     if (!state || !routeLine) return true;
 
@@ -447,7 +434,7 @@
     rafId = requestAnimationFrame(tick);
   }
 
-  function renderFrame(p) {
+  function renderFrame(p, tailPulse = 0) {
     if (!map || !routeLine) return;
 
     scrubber.value = Math.round(p * 1000);
@@ -487,7 +474,12 @@
       highlightedStopIdx = kin.highlightedStopIdx;
 
       const modeMult = state.mode === 'flight' ? 4.5 : 1;
-      currentSpeedKmh = activeHaltStopIdx !== -1 ? 0 : Math.round(state.maxSpeed * kin.factor * modeMult);
+      const isAtFinalStop = p >= 0.999 || travelFrac >= 0.998;
+      currentSpeedKmh =
+        activeHaltStopIdx !== -1 || isAtFinalStop
+          ? 0
+          : Math.round(state.maxSpeed * kin.factor * modeMult);
+
       if (currentSpeedKmh > 0) {
         wheelPhase += (Math.min(180, currentSpeedKmh) / 45) * 0.45;
       }
@@ -504,17 +496,20 @@
     if (smoothedZoom === null || isIntroOrOutro) {
       smoothedZoom = targetZoom;
     } else {
-      smoothedZoom += (targetZoom - smoothedZoom) * 0.08;
+      smoothedZoom += (targetZoom - smoothedZoom) * 0.1;
     }
 
     if (smoothedPitch === null || isIntroOrOutro) {
       smoothedPitch = targetPitch;
     } else {
-      smoothedPitch += (targetPitch - smoothedPitch) * 0.14;
+      smoothedPitch += (targetPitch - smoothedPitch) * 0.16;
     }
 
     const coveredKm = totalKm * travelFrac;
-    const currentPt = turf.along(routeLine, coveredKm, { units: 'kilometers' });
+    const currentPt =
+      travelFrac >= 0.9995
+        ? turf.point(state.routeCoords[state.routeCoords.length - 1])
+        : turf.along(routeLine, coveredKm, { units: 'kilometers' });
 
     const tangentStepKm = Math.max(0.012, Math.min(0.035, totalKm * 0.0012));
     const lookAheadPt = turf.along(
@@ -528,7 +523,10 @@
       { units: 'kilometers' }
     );
 
-    if (coveredKm > 0.005) {
+    if (travelFrac >= 0.999) {
+      const activeSrc = map.getSource('active-route');
+      if (activeSrc) activeSrc.setData(routeLine);
+    } else if (coveredKm > 0.005) {
       const sliced = turf.lineSliceAlong(routeLine, 0, coveredKm, { units: 'kilometers' });
       const activeSrc = map.getSource('active-route');
       if (activeSrc) activeSrc.setData(sliced);
@@ -570,12 +568,21 @@
       smoothedSteer += (targetSteer - smoothedSteer) * 0.25;
     }
 
+    latestTelemetry = {
+      speedKmh: currentSpeedKmh,
+      coveredKm,
+      totalKm,
+      travelFrac
+    };
+
     const pct = Math.min(100, Math.max(0, travelFrac * 100));
     hudSpeed.textContent = Math.round(currentSpeedKmh);
     hudCovered.textContent = Math.round(coveredKm);
     if (hudTotal) hudTotal.textContent = Math.round(totalKm);
     if (hudProgressFill) hudProgressFill.style.width = `${pct}%`;
     if (hudProgressDot) hudProgressDot.style.left = `${pct}%`;
+
+    const arrivalPulse = tailPulse > 0 ? tailPulse : travelFrac >= 0.96 ? (travelFrac - 0.96) / 0.04 : 0;
 
     drawOverlay(
       currentPt.geometry.coordinates,
@@ -586,7 +593,8 @@
       isBraking,
       highlightedStopIdx,
       smoothedZoom,
-      smoothedPitch
+      smoothedPitch,
+      arrivalPulse
     );
   }
 
@@ -599,9 +607,9 @@
     isBraking,
     highlightedStopIdx,
     camZoom,
-    camPitch
+    camPitch,
+    arrivalPulse
   ) {
-    // Use logical CSS coordinate dimensions of the map container
     const mapContainer = document.getElementById('map-container');
     const w = mapContainer ? mapContainer.clientWidth : overlayCanvas.clientWidth;
     const h = mapContainer ? mapContainer.clientHeight : overlayCanvas.clientHeight;
@@ -617,34 +625,55 @@
       ctx.fillRect(0, 0, w, h);
     }
 
-    drawTranslucentCompassDirections(ctx, w, h);
+    if (window.HudOverlay) {
+      window.HudOverlay.drawCompactNorthCompass(ctx);
+    }
 
-    if (state.mode !== 'flight' && camZoom >= 9.5) {
+    if (state.mode !== 'flight' && camZoom >= 9.5 && window.HudOverlay) {
       computedStops.forEach((stop, idx) => {
         const screenPt = map.project(stop.coord);
         if (screenPt.x < -90 || screenPt.x > w + 90 || screenPt.y < -90 || screenPt.y > h + 90) return;
 
         const passed = travelFrac >= stop.fraction - 0.005;
         const isPopped = idx === highlightedStopIdx;
-        drawStopMarker(ctx, screenPt.x, screenPt.y, stop.name, stop.side, passed, isPopped, w, h);
+        window.HudOverlay.drawStopMarker(ctx, screenPt.x, screenPt.y, stop.name, stop.side, passed, isPopped, w, h);
       });
     }
 
     const startPt = map.project(state.routeCoords[0]);
     const endPt = map.project(state.routeCoords[state.routeCoords.length - 1]);
 
-    drawEndpointBadge(ctx, startPt.x, startPt.y, state.start.displayLabel, '#22c55e', true, w, h, null);
-    drawEndpointBadge(
-      ctx,
-      endPt.x,
-      endPt.y,
-      state.end.displayLabel,
-      '#ef4444',
-      false,
-      w,
-      h,
-      destinationPhotoImg
-    );
+    // Smoothly fade endpoint badges in only when zoom is close enough so they never overlap at Earth orbit zoom
+    const badgeAlpha = camZoom < 7.5 ? 0 : Math.min(1, (camZoom - 7.5) / 2.2);
+
+    if (window.HudOverlay) {
+      window.HudOverlay.drawEndpointBadge(
+        ctx,
+        startPt.x,
+        startPt.y,
+        state.start.displayLabel,
+        '#22c55e',
+        true,
+        w,
+        h,
+        null,
+        badgeAlpha,
+        0
+      );
+      window.HudOverlay.drawEndpointBadge(
+        ctx,
+        endPt.x,
+        endPt.y,
+        state.end.displayLabel,
+        '#ef4444',
+        false,
+        w,
+        h,
+        destinationPhotoImg,
+        badgeAlpha,
+        arrivalPulse
+      );
+    }
 
     const vPt = map.project(vehicleLngLat);
     const drawX = Number.isFinite(vPt.x) ? vPt.x : w / 2;
@@ -675,230 +704,9 @@
 
     ctx.restore();
 
-    drawBottomLeftWatermark(ctx, w, h, state);
-  }
-
-  function drawTranslucentCompassDirections(c, w, h) {
-    c.save();
-    c.font = '700 11px "Noto Sans Devanagari", "Inter", sans-serif';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-
-    const labels = [
-      { text: '▲ उत्तर (N)', x: w / 2, y: 15 },
-      { text: '▼ दक्षिण (S)', x: w / 2, y: h - 15 },
-      { text: 'पूर्व (E) ▶', x: w - 34, y: h / 2 },
-      { text: '◀ पश्चिम (W)', x: 38, y: h / 2 }
-    ];
-
-    labels.forEach((item) => {
-      c.shadowColor = 'rgba(0, 0, 0, 0.75)';
-      c.shadowBlur = 4;
-      c.fillStyle = 'rgba(248, 250, 252, 0.42)';
-      c.fillText(item.text, item.x, item.y);
-    });
-
-    c.restore();
-  }
-
-  function formatWatermarkStamp(mode) {
-    if (!mode || mode === 'off') return '';
-    const now = new Date();
-    const day = String(now.getDate()).padStart(2, '0');
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const dateStr = `${day} ${monthNames[now.getMonth()]} ${now.getFullYear()}`;
-    if (mode === 'date') return dateStr;
-
-    const timeStr = now.toLocaleTimeString('en-IN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true
-    });
-    return `${dateStr} • ${timeStr}`;
-  }
-
-  function drawBottomLeftWatermark(c, w, h, appSt) {
-    if (!appSt) return;
-    const wmMode = appSt.watermarkMode || 'off';
-    const customTxt = (appSt.watermarkText || '').trim();
-    if (wmMode === 'off' && !customTxt) return;
-
-    const stamp = formatWatermarkStamp(wmMode);
-    const parts = [customTxt, stamp].filter(Boolean);
-    if (!parts.length) return;
-
-    const fullText = parts.join('  |  ');
-
-    c.save();
-    c.font = '600 10.5px "Noto Sans Devanagari", "Inter", sans-serif';
-    const textW = c.measureText(fullText).width;
-    const padX = 8;
-    const boxW = Math.min(w - 24, textW + padX * 2);
-    const boxH = 21;
-    const x = 10;
-    const y = h - boxH - 10;
-
-    c.fillStyle = 'rgba(9, 13, 22, 0.56)';
-    roundRect(c, x, y, boxW, boxH, 6);
-    c.fill();
-
-    c.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    c.lineWidth = 1;
-    c.stroke();
-
-    c.fillStyle = 'rgba(248, 250, 252, 0.82)';
-    c.textAlign = 'left';
-    c.textBaseline = 'middle';
-    c.fillText(fullText, x + padX, y + boxH / 2 + 0.5, boxW - padX * 2);
-    c.restore();
-  }
-
-  function drawTeardropPhotoPin(c, tipX, tipY, pinColor, photoImg) {
-    const r = 21;
-    const centerY = tipY - 34;
-
-    c.save();
-    c.shadowColor = 'rgba(0, 0, 0, 0.55)';
-    c.shadowBlur = 10;
-    c.shadowOffsetY = 3;
-
-    c.beginPath();
-    c.arc(tipX, centerY, r, Math.PI * 0.82, Math.PI * 0.18, false);
-    c.quadraticCurveTo(tipX + 7, tipY - 12, tipX, tipY);
-    c.quadraticCurveTo(tipX - 7, tipY - 12, tipX - r * Math.cos(Math.PI * 0.18), centerY + r * Math.sin(Math.PI * 0.18));
-    c.closePath();
-    c.fillStyle = pinColor;
-    c.fill();
-
-    c.shadowBlur = 0;
-    c.lineWidth = 2.2;
-    c.strokeStyle = '#ffffff';
-    c.stroke();
-
-    const innerR = r - 3.5;
-    c.save();
-    c.beginPath();
-    c.arc(tipX, centerY, innerR, 0, Math.PI * 2);
-    c.clip();
-
-    const iw = photoImg.naturalWidth || photoImg.width;
-    const ih = photoImg.naturalHeight || photoImg.height;
-    const scale = Math.max((innerR * 2) / iw, (innerR * 2) / ih);
-    const drawW = iw * scale;
-    const drawH = ih * scale;
-    c.drawImage(photoImg, tipX - drawW / 2, centerY - drawH / 2, drawW, drawH);
-    c.restore();
-
-    c.restore();
-  }
-
-  function drawEndpointBadge(c, x, y, label, pinColor, isStart, canvasW, canvasH, photoImg) {
-    if (!label) return;
-    if (y < -60 || y > canvasH + 60 || x < -100 || x > canvasW + 100) return;
-
-    c.save();
-
-    c.beginPath();
-    c.arc(x, y, 6.5, 0, Math.PI * 2);
-    c.fillStyle = pinColor;
-    c.fill();
-    c.lineWidth = 2.2;
-    c.strokeStyle = '#ffffff';
-    c.stroke();
-
-    let badgeOffsetAbove = 12;
-    if (!isStart && photoImg) {
-      drawTeardropPhotoPin(c, x, y - 4, pinColor, photoImg);
-      badgeOffsetAbove = 64;
+    if (window.HudOverlay) {
+      window.HudOverlay.drawBottomLeftWatermark(ctx, w, h, state);
     }
-
-    c.font = '800 15px "Noto Sans Devanagari", "Inter", sans-serif';
-    const textW = c.measureText(label).width;
-    const boxW = Math.min(canvasW - 24, textW + 24);
-    const boxH = 30;
-    const margin = 12;
-
-    const boxX = Math.max(margin, Math.min(canvasW - boxW - margin, x - boxW / 2));
-    const boxY = isStart ? y + 12 : y - boxH - badgeOffsetAbove;
-
-    c.fillStyle = 'rgba(9, 13, 22, 0.88)';
-    roundRect(c, boxX, boxY, boxW, boxH, 9);
-    c.fill();
-
-    c.lineWidth = 1.5;
-    c.strokeStyle = pinColor;
-    c.stroke();
-
-    c.fillStyle = '#ffffff';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText(label, boxX + boxW / 2, boxY + boxH / 2 + 1, boxW - 12);
-    c.restore();
-  }
-
-  function drawStopMarker(c, x, y, name, side, passed, isPopped, canvasW, canvasH) {
-    c.save();
-
-    const flagX = x + side * 8;
-    const flagY = y - 15;
-
-    c.strokeStyle = '#f8fafc';
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(flagX, y + 3);
-    c.lineTo(flagX, flagY);
-    c.stroke();
-
-    c.fillStyle = passed || isPopped ? '#22c55e' : '#f59e0b';
-    c.beginPath();
-    c.moveTo(flagX, flagY);
-    c.lineTo(flagX + side * 11, flagY + 4);
-    c.lineTo(flagX, flagY + 8);
-    c.closePath();
-    c.fill();
-
-    const fontSize = isPopped ? 13.5 : 12.5;
-    c.font = `800 ${fontSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
-    const checkPrefix = passed || isPopped ? '✓ ' : '';
-    const displayText = `${checkPrefix}${name}`;
-    const textW = c.measureText(displayText).width;
-    const boxW = Math.min(canvasW - 24, textW + 18);
-    const boxH = isPopped ? 26 : 23;
-    const margin = 12;
-
-    const anchorX = flagX + side * (boxW * 0.32);
-    const boxX = Math.max(margin, Math.min(canvasW - boxW - margin, anchorX - boxW / 2));
-    const boxY = flagY - boxH - 4;
-
-    if (boxY < -35 || boxY > canvasH + 35) {
-      c.restore();
-      return;
-    }
-
-    if (isPopped) {
-      c.shadowColor = 'rgba(34, 197, 94, 0.85)';
-      c.shadowBlur = 12;
-    }
-
-    c.fillStyle = isPopped
-      ? 'rgba(5, 150, 105, 0.96)'
-      : passed
-      ? 'rgba(6, 78, 59, 0.92)'
-      : 'rgba(15, 23, 42, 0.88)';
-    roundRect(c, boxX, boxY, boxW, boxH, 7);
-    c.fill();
-
-    c.shadowBlur = 0;
-    c.lineWidth = isPopped ? 1.8 : 1.2;
-    c.strokeStyle = isPopped ? '#ffffff' : passed ? '#22c55e' : 'rgba(255,255,255,0.3)';
-    c.stroke();
-
-    c.fillStyle = isPopped ? '#ffffff' : passed ? '#86efac' : '#f8fafc';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText(displayText, boxX + boxW / 2, boxY + boxH / 2 + 1, boxW - 10);
-
-    c.restore();
   }
 
   function easeInOutCubic(t) {
@@ -932,7 +740,6 @@
     startLoop();
   }
 
-  // Deterministic frame-by-frame export controller (guarantees exact speed/timing & HD resolution)
   function startDeterministicExport(outWidth, outHeight, dprScale) {
     isExportControlled = true;
     isPlaying = false;
@@ -971,7 +778,12 @@
 
   function stepDeterministicFrame(dt) {
     const done = advanceSimulation(dt);
-    return { done, progress };
+    return { done, progress, telemetry: latestTelemetry };
+  }
+
+  function renderExportTailFrame(tailNorm) {
+    renderFrame(1, tailNorm);
+    return latestTelemetry;
   }
 
   function finishDeterministicExport() {
@@ -1055,6 +867,7 @@
     updateConfig,
     startDeterministicExport,
     stepDeterministicFrame,
+    renderExportTailFrame,
     finishDeterministicExport,
     getMapInstance: () => map,
     getOverlayCanvas: () => overlayCanvas
