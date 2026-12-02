@@ -32,6 +32,16 @@
   const hudProgressDot = document.getElementById('hud-progress-dot');
   const scrubber = document.getElementById('timeline-scrubber');
 
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
   function getMapStyle() {
     const isNight = state && state.theme === 'night';
     return {
@@ -142,7 +152,7 @@
       center: startCoord,
       zoom: initialZoom,
       pitch: initialPitch,
-      bearing: 0, // Strictly North-Up so map never rotates wildly on turns
+      bearing: 0,
       fadeDuration: 0,
       maxTileCacheSize: 400,
       preserveDrawingBuffer: true,
@@ -506,7 +516,6 @@
       if (activeSrc) activeSrc.setData(sliced);
     }
 
-    // Keep map orientation locked North-Up (bearing: 0) so screen never spins disorientingly
     map.jumpTo({
       center: currentPt.geometry.coordinates,
       zoom: smoothedZoom,
@@ -583,10 +592,8 @@
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 1. Subtle Translucent Cardinal Directions on all 4 sides (उत्तर, पूर्व, दक्षिण, पश्चिम)
     drawTranslucentCompassDirections(ctx, w, h);
 
-    // 2. Intermediate Stops
     if (state.mode !== 'flight' && camZoom >= 9.5) {
       computedStops.forEach((stop, idx) => {
         const screenPt = map.project(stop.coord);
@@ -598,7 +605,6 @@
       });
     }
 
-    // 3. Start & Destination Badges
     const startPt = map.project(state.routeCoords[0]);
     const endPt = map.project(state.routeCoords[state.routeCoords.length - 1]);
 
@@ -615,7 +621,6 @@
       destinationPhotoImg
     );
 
-    // 4. Draw World-Plane 3D Vehicle
     const vPt = map.project(vehicleLngLat);
     const drawX = Number.isFinite(vPt.x) ? vPt.x : w / 2;
     const drawY = Number.isFinite(vPt.y) ? vPt.y : h / 2;
@@ -645,7 +650,6 @@
 
     ctx.restore();
 
-    // 5. Bottom-Left Export Watermark (Date / Date+Time / Custom Text)
     drawBottomLeftWatermark(ctx, w, h, state);
   }
 
