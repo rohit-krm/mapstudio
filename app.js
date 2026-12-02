@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = 'mapstudio_pro_state_v5';
+  const STORAGE_KEY = 'mapstudio_pro_state_v6';
   const searchCache = new Map();
 
   const defaultState = {
@@ -13,7 +13,8 @@
       query: 'Jaunpur, Uttar Pradesh',
       label: 'जौनपुर',
       lat: 25.7464,
-      lng: 82.6837
+      lng: 82.6837,
+      pinPhotoDataUrl: null
     },
     stops: [],
     mode: 'car',
@@ -24,6 +25,8 @@
     maxSpeed: 60,
     routeZoom: 14,
     tilt: 48,
+    turnZoomIntensity: 40, // 0 to 100%
+    turnSlowIntensity: 55, // 0 to 100%
     earthZoomIn: true,
     earthZoomOut: false,
     pathColor: '#22c55e',
@@ -56,6 +59,9 @@
     endLabel: document.getElementById('end-label'),
     endSuggestions: document.getElementById('end-suggestions'),
     endStatus: document.getElementById('end-coords-status'),
+    endPinPhotoInput: document.getElementById('end-pin-photo-input'),
+    btnClearPinPhoto: document.getElementById('btn-clear-pin-photo'),
+    endPhotoStatus: document.getElementById('end-photo-status'),
     btnPickEnd: document.getElementById('btn-pick-end'),
     mapPickerModal: document.getElementById('map-picker-modal'),
     pickerModalTitle: document.getElementById('picker-modal-title'),
@@ -86,6 +92,10 @@
     setupZoomVal: document.getElementById('setup-zoom-val'),
     setupTilt: document.getElementById('setup-tilt'),
     setupTiltVal: document.getElementById('setup-tilt-val'),
+    setupTurnZoom: document.getElementById('setup-turn-zoom'),
+    setupTurnZoomVal: document.getElementById('setup-turn-zoom-val'),
+    setupTurnSlow: document.getElementById('setup-turn-slow'),
+    setupTurnSlowVal: document.getElementById('setup-turn-slow-val'),
     toggleEarthIn: document.getElementById('toggle-earth-in'),
     toggleEarthOut: document.getElementById('toggle-earth-out'),
     setupPathColor: document.getElementById('setup-path-color'),
@@ -105,6 +115,10 @@
     liveZoomVal: document.getElementById('live-zoom-val'),
     liveTilt: document.getElementById('live-tilt'),
     liveTiltVal: document.getElementById('live-tilt-val'),
+    liveTurnZoom: document.getElementById('live-turn-zoom'),
+    liveTurnZoomVal: document.getElementById('live-turn-zoom-val'),
+    liveTurnSlow: document.getElementById('live-turn-slow'),
+    liveTurnSlowVal: document.getElementById('live-turn-slow-val'),
     livePathColor: document.getElementById('live-path-color'),
     liveBorderColor: document.getElementById('live-border-color'),
     btnExportVideo: document.getElementById('btn-export-video'),
@@ -123,7 +137,11 @@
 
   function saveState() {
     try {
-      const toSave = { ...appState, routeCoords: [] };
+      const toSave = {
+        ...appState,
+        routeCoords: [],
+        end: { ...appState.end, pinPhotoDataUrl: null } // Avoid localStorage quota overflow for large photos
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
     } catch (e) {
       console.warn('Storage save skipped:', e);
@@ -166,6 +184,14 @@
       ? `${appState.end.lat.toFixed(5)}, ${appState.end.lng.toFixed(5)}`
       : 'Location not set';
 
+    if (appState.end.pinPhotoDataUrl) {
+      els.endPhotoStatus.textContent = '🖼️ Photo Attached';
+      els.btnClearPinPhoto.classList.remove('hidden');
+    } else {
+      els.endPhotoStatus.textContent = '';
+      els.btnClearPinPhoto.classList.add('hidden');
+    }
+
     els.haltSeconds.value = appState.haltSeconds || 1.5;
 
     els.setupSpeed.value = appState.maxSpeed;
@@ -174,6 +200,11 @@
     els.setupZoomVal.textContent = `${appState.routeZoom.toFixed(1)}x`;
     els.setupTilt.value = appState.tilt;
     els.setupTiltVal.textContent = `${appState.tilt}°`;
+
+    els.setupTurnZoom.value = appState.turnZoomIntensity ?? 40;
+    els.setupTurnZoomVal.textContent = `${appState.turnZoomIntensity ?? 40}%`;
+    els.setupTurnSlow.value = appState.turnSlowIntensity ?? 55;
+    els.setupTurnSlowVal.textContent = `${appState.turnSlowIntensity ?? 55}%`;
 
     els.toggleEarthIn.checked = !!appState.earthZoomIn;
     els.toggleEarthOut.checked = !!appState.earthZoomOut;
@@ -199,6 +230,28 @@
     updateModeDependentUI();
     renderStopsList();
   }
+
+  // Destination Pin Photo Upload Handler
+  els.endPinPhotoInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      appState.end.pinPhotoDataUrl = reader.result;
+      els.endPhotoStatus.textContent = '🖼️ Photo Attached';
+      els.btnClearPinPhoto.classList.remove('hidden');
+      showToast('Destination Pin Photo attached!');
+    };
+    reader.readAsDataURL(file);
+  });
+
+  els.btnClearPinPhoto.addEventListener('click', () => {
+    appState.end.pinPhotoDataUrl = null;
+    els.endPinPhotoInput.value = '';
+    els.endPhotoStatus.textContent = '';
+    els.btnClearPinPhoto.classList.add('hidden');
+  });
 
   // Reverse geocode coordinates inside Map Pin Picker
   async function updatePickerLocationDetails(lat, lng) {
@@ -985,6 +1038,18 @@
     saveState();
   });
 
+  els.setupTurnZoom.addEventListener('input', () => {
+    appState.turnZoomIntensity = Number(els.setupTurnZoom.value);
+    els.setupTurnZoomVal.textContent = `${appState.turnZoomIntensity}%`;
+    saveState();
+  });
+
+  els.setupTurnSlow.addEventListener('input', () => {
+    appState.turnSlowIntensity = Number(els.setupTurnSlow.value);
+    els.setupTurnSlowVal.textContent = `${appState.turnSlowIntensity}%`;
+    saveState();
+  });
+
   els.toggleEarthIn.addEventListener('change', () => {
     appState.earthZoomIn = els.toggleEarthIn.checked;
     saveState();
@@ -1032,6 +1097,10 @@
     els.liveZoomVal.textContent = appState.routeZoom.toFixed(1);
     els.liveTilt.value = appState.tilt;
     els.liveTiltVal.textContent = `${appState.tilt}°`;
+    els.liveTurnZoom.value = appState.turnZoomIntensity ?? 40;
+    els.liveTurnZoomVal.textContent = `${appState.turnZoomIntensity ?? 40}%`;
+    els.liveTurnSlow.value = appState.turnSlowIntensity ?? 55;
+    els.liveTurnSlowVal.textContent = `${appState.turnSlowIntensity ?? 55}%`;
     els.livePathColor.value = appState.pathColor;
     els.liveBorderColor.value = appState.borderColor;
 
@@ -1044,7 +1113,6 @@
     }
   }
 
-  // Step 1 -> Step 2: Open Interactive Route & Stops Preview
   els.btnLaunchStudio.addEventListener('click', async () => {
     els.btnLaunchStudio.disabled = true;
     els.btnLaunchStudio.textContent = 'Loading Route Map...';
@@ -1073,7 +1141,6 @@
     }
   });
 
-  // Back from Step 3 Studio -> Step 2 Route Preview (so user can tweak route/stops easily)
   els.btnBackSetup.addEventListener('click', () => {
     if (window.MapEngine) window.MapEngine.pause();
     els.studioScreen.classList.add('hidden');
@@ -1125,6 +1192,18 @@
   els.liveTilt.addEventListener('input', () => {
     appState.tilt = Number(els.liveTilt.value);
     els.liveTiltVal.textContent = `${appState.tilt}°`;
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.liveTurnZoom.addEventListener('input', () => {
+    appState.turnZoomIntensity = Number(els.liveTurnZoom.value);
+    els.liveTurnZoomVal.textContent = `${appState.turnZoomIntensity}%`;
+    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  });
+
+  els.liveTurnSlow.addEventListener('input', () => {
+    appState.turnSlowIntensity = Number(els.liveTurnSlow.value);
+    els.liveTurnSlowVal.textContent = `${appState.turnSlowIntensity}%`;
     if (window.MapEngine) window.MapEngine.updateConfig(appState);
   });
 
