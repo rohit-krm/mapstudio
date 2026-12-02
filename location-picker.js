@@ -42,12 +42,10 @@
     return null;
   }
 
-  // Jumps to exact pin (for Google Maps link/Plus Code) or approximate town/district center via /api/resolve
   async function findApproximateLocation(rawQuery) {
     const q = (rawQuery || '').trim();
     if (!q) return null;
 
-    // 1. Try direct resolution first (handles Google Maps links, Plus Codes, coordinates, and known place names)
     const direct = await resolveViaBackend(q);
     if (direct) {
       return {
@@ -58,7 +56,6 @@
       };
     }
 
-    // 2. Fallback to broader town/district name if specific village/temple wasn't in OSM
     const words = q.split(/[\s,]+/).filter(Boolean);
     if (words.length > 1) {
       const broaderTerms = [words.slice(-2).join(' '), words[words.length - 1]];
@@ -87,19 +84,15 @@
 
   function switchPickerLayer(layerType) {
     if (!pickerMap) return;
-    if (pickerMap.getLayer('google-hybrid')) {
-      pickerMap.setLayoutProperty(
-        'google-hybrid',
-        'visibility',
-        layerType === 'hybrid' ? 'visible' : 'none'
-      );
+    const isHybrid = layerType === 'hybrid';
+    if (pickerMap.getLayer('esri-satellite')) {
+      pickerMap.setLayoutProperty('esri-satellite', 'visibility', isHybrid ? 'visible' : 'none');
     }
-    if (pickerMap.getLayer('google-street')) {
-      pickerMap.setLayoutProperty(
-        'google-street',
-        'visibility',
-        layerType === 'street' ? 'visible' : 'none'
-      );
+    if (pickerMap.getLayer('esri-labels')) {
+      pickerMap.setLayoutProperty('esri-labels', 'visibility', isHybrid ? 'visible' : 'none');
+    }
+    if (pickerMap.getLayer('osm-street')) {
+      pickerMap.setLayoutProperty('osm-street', 'visibility', isHybrid ? 'none' : 'visible');
     }
   }
 
@@ -127,37 +120,26 @@
         style: {
           version: 8,
           sources: {
-            googleHybrid: {
+            esriSat: {
               type: 'raster',
-              tiles: [
-                'https://mt0.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}',
-                'https://mt1.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}',
-                'https://mt2.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}'
-              ],
+              tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
               tileSize: 256
             },
-            googleStreet: {
+            esriLbl: {
               type: 'raster',
-              tiles: [
-                'https://mt0.google.com/vt/lyrs=m&hl=hi&x={x}&y={y}&z={z}',
-                'https://mt1.google.com/vt/lyrs=m&hl=hi&x={x}&y={y}&z={z}'
-              ],
+              tiles: ['https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],
+              tileSize: 256
+            },
+            osmStreet: {
+              type: 'raster',
+              tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
               tileSize: 256
             }
           },
           layers: [
-            {
-              id: 'google-hybrid',
-              type: 'raster',
-              source: 'googleHybrid',
-              layout: { visibility: 'visible' }
-            },
-            {
-              id: 'google-street',
-              type: 'raster',
-              source: 'googleStreet',
-              layout: { visibility: 'none' }
-            }
+            { id: 'esri-satellite', type: 'raster', source: 'esriSat', layout: { visibility: 'visible' } },
+            { id: 'esri-labels', type: 'raster', source: 'esriLbl', layout: { visibility: 'visible' } },
+            { id: 'osm-street', type: 'raster', source: 'osmStreet', layout: { visibility: 'none' } }
           ]
         },
         center: [initLng, initLat],
