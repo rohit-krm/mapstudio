@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = 'mapstudio_pro_state_v7';
+  const STORAGE_KEY = 'mapstudio_pro_state_v8';
 
   const defaultState = {
     start: {
@@ -38,39 +38,21 @@
 
   let appState = loadSavedState();
 
-  // Map Pin Picker state
-  let pickerMap = null;
-  let pickerMarker = null;
-  let pickerTargetType = 'start';
-  let pickerSelectedCoords = { lat: 25.7464, lng: 82.6837 };
-  let pickerDetectedName = '';
-  let pickerSuggestionsEl = null;
-
   const els = {
     setupScreen: document.getElementById('setup-screen'),
     previewScreen: document.getElementById('route-preview-screen'),
     studioScreen: document.getElementById('studio-screen'),
     startQuery: document.getElementById('start-query'),
     startLabel: document.getElementById('start-label'),
-    startSuggestions: document.getElementById('start-suggestions'),
     startStatus: document.getElementById('start-coords-status'),
     btnPickStart: document.getElementById('btn-pick-start'),
     endQuery: document.getElementById('end-query'),
     endLabel: document.getElementById('end-label'),
-    endSuggestions: document.getElementById('end-suggestions'),
     endStatus: document.getElementById('end-coords-status'),
     endPinPhotoInput: document.getElementById('end-pin-photo-input'),
     btnClearPinPhoto: document.getElementById('btn-clear-pin-photo'),
     endPhotoStatus: document.getElementById('end-photo-status'),
     btnPickEnd: document.getElementById('btn-pick-end'),
-    mapPickerModal: document.getElementById('map-picker-modal'),
-    pickerModalTitle: document.getElementById('picker-modal-title'),
-    pickerPlaceName: document.getElementById('picker-place-name'),
-    pickerCoordsReadout: document.getElementById('picker-coords-readout'),
-    pickerSearchInput: document.getElementById('picker-search-input'),
-    btnPickerSearch: document.getElementById('btn-picker-search'),
-    btnCancelPicker: document.getElementById('btn-cancel-picker'),
-    btnConfirmPicker: document.getElementById('btn-confirm-picker'),
     btnCalcDistance: document.getElementById('btn-calc-distance'),
     distanceResult: document.getElementById('distance-result'),
     stopsSection: document.getElementById('stops-section'),
@@ -149,7 +131,7 @@
     } catch {}
   }
 
-  function showToast(msg, duration = 3000) {
+  function showToast(msg, duration = 3200) {
     els.toastBox.textContent = msg;
     els.toastBox.classList.remove('hidden');
     clearTimeout(els.toastBox._timer);
@@ -194,14 +176,12 @@
     }
 
     els.haltSeconds.value = appState.haltSeconds || 1.5;
-
     els.setupSpeed.value = appState.maxSpeed;
     els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
     els.setupZoom.value = appState.routeZoom;
     els.setupZoomVal.textContent = `${appState.routeZoom.toFixed(1)}x`;
     els.setupTilt.value = appState.tilt;
     els.setupTiltVal.textContent = `${appState.tilt}°`;
-
     els.setupTurnZoom.value = appState.turnZoomIntensity ?? 40;
     els.setupTurnZoomVal.textContent = `${appState.turnZoomIntensity ?? 40}%`;
     els.setupTurnSlow.value = appState.turnSlowIntensity ?? 55;
@@ -255,338 +235,93 @@
     els.btnClearPinPhoto.classList.add('hidden');
   });
 
-  // Map Pin Picker
-  async function updatePickerLocationDetails(lat, lng) {
-    pickerSelectedCoords = { lat, lng };
-    els.pickerCoordsReadout.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    els.pickerPlaceName.textContent = 'स्थान का नाम खोजा जा रहा है...';
-
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1`;
-      const res = await fetch(url);
-      const data = await res.json();
-      const addr = data.address || {};
-      const localName =
-        addr.village ||
-        addr.hamlet ||
-        addr.suburb ||
-        addr.town ||
-        addr.city ||
-        addr.county ||
-        '';
-      const district = addr.state_district || addr.county || '';
-      const shortDisplay = [localName, district !== localName ? district : '']
-        .filter(Boolean)
-        .join(', ');
-
-      pickerDetectedName = localName;
-      els.pickerPlaceName.textContent = shortDisplay
-        ? `📍 चुना गया स्थान: ${shortDisplay}`
-        : data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    } catch {
-      pickerDetectedName = '';
-      els.pickerPlaceName.textContent = `📍 Pin: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    }
-  }
-
-  function switchPickerLayer(layerType) {
-    if (!pickerMap) return;
-    if (pickerMap.getLayer('google-hybrid')) {
-      pickerMap.setLayoutProperty(
-        'google-hybrid',
-        'visibility',
-        layerType === 'hybrid' ? 'visible' : 'none'
-      );
-    }
-    if (pickerMap.getLayer('google-street')) {
-      pickerMap.setLayoutProperty(
-        'google-street',
-        'visibility',
-        layerType === 'street' ? 'visible' : 'none'
-      );
-    }
-  }
-
-  function jumpPickerTo(lat, lng, zoom = 15) {
-    if (!pickerMap) return;
-    pickerMap.flyTo({ center: [lng, lat], zoom });
-    pickerMarker.setLngLat([lng, lat]);
-    updatePickerLocationDetails(lat, lng);
-    if (pickerSuggestionsEl) pickerSuggestionsEl.classList.add('hidden');
-  }
-
-  function openMapPicker(type) {
-    pickerTargetType = type;
-    pickerDetectedName = '';
-    els.pickerModalTitle.textContent =
-      type === 'start' ? '📍 Pick Starting Pin on Map' : '📍 Pick Destination Pin on Map';
-
-    const existing = appState[type];
-    const other = type === 'start' ? appState.end : appState.start;
-    const initLat = existing.lat || other.lat || 25.7464;
-    const initLng = existing.lng || other.lng || 82.6837;
-
-    els.mapPickerModal.classList.remove('hidden');
-    updatePickerLocationDetails(initLat, initLng);
-
-    if (!pickerMap) {
-      pickerMap = new maplibregl.Map({
-        container: 'picker-map-canvas',
-        style: {
-          version: 8,
-          sources: {
-            googleHybrid: {
-              type: 'raster',
-              tiles: [
-                'https://mt0.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}',
-                'https://mt1.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}',
-                'https://mt2.google.com/vt/lyrs=y&hl=hi&x={x}&y={y}&z={z}'
-              ],
-              tileSize: 256
-            },
-            googleStreet: {
-              type: 'raster',
-              tiles: [
-                'https://mt0.google.com/vt/lyrs=m&hl=hi&x={x}&y={y}&z={z}',
-                'https://mt1.google.com/vt/lyrs=m&hl=hi&x={x}&y={y}&z={z}'
-              ],
-              tileSize: 256
-            }
-          },
-          layers: [
-            {
-              id: 'google-hybrid',
-              type: 'raster',
-              source: 'googleHybrid',
-              layout: { visibility: 'visible' }
-            },
-            {
-              id: 'google-street',
-              type: 'raster',
-              source: 'googleStreet',
-              layout: { visibility: 'none' }
-            }
-          ]
-        },
-        center: [initLng, initLat],
-        zoom: 14
-      });
-
-      pickerMap.addControl(new maplibregl.NavigationControl(), 'top-right');
-
-      pickerMarker = new maplibregl.Marker({ draggable: true, color: '#00e5ff' })
-        .setLngLat([initLng, initLat])
-        .addTo(pickerMap);
-
-      pickerMarker.on('dragend', () => {
-        const pos = pickerMarker.getLngLat();
-        updatePickerLocationDetails(pos.lat, pos.lng);
-      });
-
-      pickerMap.on('click', (e) => {
-        pickerMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
-        updatePickerLocationDetails(e.lngLat.lat, e.lngLat.lng);
-      });
-
-      // Attach smart autocomplete inside Map Picker search bar
-      const bar = els.pickerSearchInput.parentElement;
-      pickerSuggestionsEl = document.createElement('div');
-      pickerSuggestionsEl.className = 'suggestions-list hidden';
-      bar.appendChild(pickerSuggestionsEl);
-
-      window.PlaceSearch.attachAutocomplete({
-        inputEl: els.pickerSearchInput,
-        listEl: pickerSuggestionsEl,
-        getBiasCoords: () => {
-          const c = pickerMap ? pickerMap.getCenter() : { lat: 25.75, lng: 82.68 };
-          return { lat: c.lat, lng: c.lng };
-        },
-        onSelect: (item) => {
-          els.pickerSearchInput.value = item.label;
-          jumpPickerTo(item.lat, item.lng, 16);
-        }
-      });
-    } else {
-      setTimeout(() => {
-        pickerMap.resize();
-        pickerMap.jumpTo({ center: [initLng, initLat], zoom: 14 });
-        pickerMarker.setLngLat([initLng, initLat]);
-      }, 30);
-    }
-  }
-
-  async function searchInsidePicker() {
-    const q = els.pickerSearchInput.value.trim();
-    if (!q || !pickerMap) return;
-
-    els.btnPickerSearch.disabled = true;
-    els.btnPickerSearch.textContent = '⏳...';
-    try {
-      if (window.PlaceSearch.hasSpecialFormat(q)) {
-        const res = await fetch('/api/resolve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: q })
-        });
-        const data = await res.json();
-        if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
-          jumpPickerTo(data.lat, data.lng, 16);
-          return;
-        }
-      }
-
-      const c = pickerMap.getCenter();
-      const places = await window.PlaceSearch.searchPlaces(q, { lat: c.lat, lng: c.lng });
-      if (places.length > 0) {
-        jumpPickerTo(places[0].lat, places[0].lng, 16);
-      } else {
-        showToast('यह स्थान नहीं मिला, कृपया नज़दीकी गाँव या बाज़ार का नाम लिखें');
-      }
-    } catch {
-      showToast('Search failed');
-    } finally {
-      els.btnPickerSearch.disabled = false;
-      els.btnPickerSearch.textContent = '🔍 Find';
-    }
-  }
-
-  document.querySelectorAll('#picker-layer-selector .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#picker-layer-selector .seg-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      switchPickerLayer(btn.dataset.layer);
-    });
-  });
-
-  els.btnPickerSearch.addEventListener('click', searchInsidePicker);
-  els.pickerSearchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      searchInsidePicker();
-    }
-  });
-
-  els.btnPickStart.addEventListener('click', () => openMapPicker('start'));
-  els.btnPickEnd.addEventListener('click', () => openMapPicker('end'));
-  els.btnCancelPicker.addEventListener('click', () => els.mapPickerModal.classList.add('hidden'));
-
-  els.btnConfirmPicker.addEventListener('click', () => {
-    const { lat, lng } = pickerSelectedCoords;
+  // Connect Map Pin Picker (Part 1 Module)
+  function handlePinConfirmed({ type, lat, lng, detectedName }) {
     const coordStr = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    appState[pickerTargetType].lat = lat;
-    appState[pickerTargetType].lng = lng;
-    appState[pickerTargetType].query = coordStr;
+    appState[type].lat = lat;
+    appState[type].lng = lng;
+    appState[type].query = coordStr;
 
-    const inputEl = pickerTargetType === 'start' ? els.startQuery : els.endQuery;
-    const labelEl = pickerTargetType === 'start' ? els.startLabel : els.endLabel;
-    const statusEl = pickerTargetType === 'start' ? els.startStatus : els.endStatus;
+    const inputEl = type === 'start' ? els.startQuery : els.endQuery;
+    const labelEl = type === 'start' ? els.startLabel : els.endLabel;
+    const statusEl = type === 'start' ? els.startStatus : els.endStatus;
 
     inputEl.value = coordStr;
-    if (pickerDetectedName && !labelEl.value.trim()) {
-      labelEl.value = pickerDetectedName;
-      appState[pickerTargetType].label = pickerDetectedName;
+    if (detectedName && !labelEl.value.trim()) {
+      labelEl.value = detectedName;
+      appState[type].label = detectedName;
     }
-    statusEl.textContent = pickerDetectedName
-      ? `Pin (${pickerDetectedName}): ${coordStr}`
+    statusEl.textContent = detectedName
+      ? `Pin (${detectedName}): ${coordStr}`
       : `Map Pin Locked: ${coordStr}`;
 
-    els.mapPickerModal.classList.add('hidden');
     saveState();
     showToast('Exact map pin selected!');
     if (appState.start.lat && appState.end.lat) {
       computeRouteAndDistance();
     }
+  }
+
+  els.btnPickStart.addEventListener('click', () => {
+    window.LocationPicker.open('start', appState, handlePinConfirmed, showToast);
   });
 
-  async function resolveLocationInput(rawText, type) {
-    const text = rawText.trim();
-    if (!text) return null;
+  els.btnPickEnd.addEventListener('click', () => {
+    window.LocationPicker.open('end', appState, handlePinConfirmed, showToast);
+  });
 
+  // Resolve location input ONLY on paste of link/coords or when Calculate/Preview is clicked (no typing dropdowns!)
+  async function resolveEndpoint(type) {
+    const inputEl = type === 'start' ? els.startQuery : els.endQuery;
     const statusEl = type === 'start' ? els.startStatus : els.endStatus;
-    statusEl.textContent = 'Locking exact coordinates...';
+    const text = inputEl.value.trim();
+    if (!text) return false;
 
-    try {
-      if (window.PlaceSearch.hasSpecialFormat(text)) {
-        const res = await fetch('/api/resolve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: text })
-        });
-        const data = await res.json();
-        if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
-          appState[type].lat = data.lat;
-          appState[type].lng = data.lng;
-          appState[type].query = text;
-          statusEl.textContent = `Exact Pin (${data.source || 'pin'}): ${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
-          saveState();
-          return { lat: data.lat, lng: data.lng };
-        }
-      }
-
-      const bias =
-        type === 'end' && appState.start.lat
-          ? { lat: appState.start.lat, lng: appState.start.lng }
-          : { lat: 25.75, lng: 82.68 };
-      const places = await window.PlaceSearch.searchPlaces(text, bias);
-      if (places.length > 0) {
-        const best = places[0];
-        appState[type].lat = best.lat;
-        appState[type].lng = best.lng;
-        appState[type].query = best.label;
-        statusEl.textContent = `${best.lat.toFixed(5)}, ${best.lng.toFixed(5)}`;
-        saveState();
-        return { lat: best.lat, lng: best.lng };
-      }
-
-      statusEl.textContent = 'Location not found — Pick on Map का उपयोग करें';
-      return null;
-    } catch {
-      statusEl.textContent = 'Network error resolving location';
-      return null;
+    if (appState[type].lat && appState[type].lng && appState[type].query === text) {
+      return true;
     }
+
+    statusEl.textContent = 'Resolving location...';
+    const found = await window.LocationPicker.findApproximateLocation(text);
+    if (found) {
+      appState[type].lat = found.lat;
+      appState[type].lng = found.lng;
+      appState[type].query = text;
+      statusEl.textContent =
+        found.source === 'approx'
+          ? `Approx (${found.lat.toFixed(4)}, ${found.lng.toFixed(4)}) — सटीक के लिए Pick दबाएं`
+          : `Exact Pin: ${found.lat.toFixed(5)}, ${found.lng.toFixed(5)}`;
+      saveState();
+      return true;
+    }
+
+    statusEl.textContent = 'Not found — कृपया 📍 Pick on Map से पिन लगाएं';
+    showToast('सटीक स्थान के लिए 📍 Pick on Map का उपयोग करें या Google Maps लिंक पेस्ट करें');
+    return false;
   }
 
-  function setupMainLocationAutocomplete(inputEl, listEl, type) {
-    const statusEl = type === 'start' ? els.startStatus : els.endStatus;
-    const labelEl = type === 'start' ? els.startLabel : els.endLabel;
+  function bindCleanLocationInput(inputEl, statusEl, type) {
+    inputEl.addEventListener('input', () => {
+      const val = inputEl.value.trim();
+      appState[type].query = val;
+      appState[type].lat = null;
+      appState[type].lng = null;
+      statusEl.textContent = val ? 'Ready (Pick on Map या Calculate दबाएं)' : 'Location not set';
+    });
 
-    window.PlaceSearch.attachAutocomplete({
-      inputEl,
-      listEl,
-      getBiasCoords: () =>
-        type === 'end' && appState.start.lat
-          ? { lat: appState.start.lat, lng: appState.start.lng }
-          : { lat: 25.75, lng: 82.68 },
-      onRawInput: (val) => {
-        appState[type].query = val;
-        appState[type].lat = null;
-        appState[type].lng = null;
-        statusEl.textContent = val ? 'Pending selection...' : 'Location not set';
-      },
-      onSpecialFormat: (val) => {
-        resolveLocationInput(val, type);
-      },
-      onSelect: (item) => {
-        appState[type].query = item.label;
-        appState[type].lat = item.lat;
-        appState[type].lng = item.lng;
-        inputEl.value = item.label;
-        if (!labelEl.value.trim() && item.name) {
-          labelEl.value = item.name;
-          appState[type].label = item.name;
+    inputEl.addEventListener('paste', () => {
+      setTimeout(() => {
+        if (window.LocationPicker.isDirectLinkOrCoords(inputEl.value.trim())) {
+          resolveEndpoint(type);
         }
-        statusEl.textContent = `${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`;
-        saveState();
-      }
-    });
-
-    inputEl.addEventListener('blur', () => {
-      if (inputEl.value.trim() && (!appState[type].lat || !appState[type].lng)) {
-        resolveLocationInput(inputEl.value, type);
-      }
+      }, 30);
     });
   }
 
+  bindCleanLocationInput(els.startQuery, els.startStatus, 'start');
+  bindCleanLocationInput(els.endQuery, els.endStatus, 'end');
+
+  // Stops Management
   function renderStopsList() {
     els.stopsContainer.innerHTML = '';
     appState.stops.forEach((stop, idx) => {
@@ -670,24 +405,17 @@
   });
 
   async function ensureBothEndpointsResolved() {
-    const startText = els.startQuery.value.trim();
-    const endText = els.endQuery.value.trim();
-    if (!startText || !endText) {
+    if (!els.startQuery.value.trim() || !els.endQuery.value.trim()) {
       showToast('कृपया Starting और Destination location दोनों भरें');
       return false;
     }
-    if (!appState.start.lat || !appState.start.lng || appState.start.query !== startText) {
-      await resolveLocationInput(startText, 'start');
-    }
-    if (!appState.end.lat || !appState.end.lng || appState.end.query !== endText) {
-      await resolveLocationInput(endText, 'end');
-    }
-    return Boolean(appState.start.lat && appState.end.lat);
+    const okStart = await resolveEndpoint('start');
+    const okEnd = await resolveEndpoint('end');
+    return okStart && okEnd;
   }
 
   async function computeRouteAndDistance() {
-    const ok = await ensureBothEndpointsResolved();
-    if (!ok) return false;
+    if (!(await ensureBothEndpointsResolved())) return false;
 
     const startPt = [appState.start.lng, appState.start.lat];
     const endPt = [appState.end.lng, appState.end.lat];
@@ -771,9 +499,7 @@
     }
   });
 
-  setupMainLocationAutocomplete(els.startQuery, els.startSuggestions, 'start');
-  setupMainLocationAutocomplete(els.endQuery, els.endSuggestions, 'end');
-
+  // Form Event Listeners
   els.startLabel.addEventListener('input', () => {
     appState.start.label = els.startLabel.value;
     saveState();
@@ -906,6 +632,7 @@
     showToast('Settings reset to default');
   });
 
+  // Studio & Export Controls
   function syncLiveControlsToState() {
     appState.maxSpeed = Number(els.liveSpeed.value) || appState.maxSpeed;
     appState.routeZoom = Number(els.liveZoom.value) || appState.routeZoom;
