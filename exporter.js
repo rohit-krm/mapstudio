@@ -2,10 +2,9 @@
   let isExporting = false;
 
   function getExportDimensions(ratio) {
-    // Full HD 1080p dimensions aligned to 16px macroblocks
     if (ratio === '16:9') return { width: 1920, height: 1088, dprScale: 2.5 };
     if (ratio === '1:1') return { width: 1088, height: 1088, dprScale: 2.2 };
-    return { width: 1088, height: 1920, dprScale: 2.5 }; // Default 9:16 Reels/Shorts Full HD
+    return { width: 1088, height: 1920, dprScale: 2.5 };
   }
 
   async function waitForMapTileSettled(map) {
@@ -31,12 +30,21 @@
       };
 
       map.on('render', onRender);
-      // Safety cap so export never hangs if a remote tile times out
       setTimeout(() => {
         map.off('render', onRender);
         done();
       }, 280);
     });
+  }
+
+  function renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight, telemetry) {
+    compCtx.fillStyle = isNight ? '#060c18' : '#0f1c14';
+    compCtx.fillRect(0, 0, width, height);
+    compCtx.drawImage(mapCanvas, 0, 0, width, height);
+    compCtx.drawImage(overlayCanvas, 0, 0, width, height);
+    if (window.HudOverlay && telemetry) {
+      window.HudOverlay.drawExportTelemetryHud(compCtx, width, telemetry);
+    }
   }
 
   async function startExport(appState) {
@@ -60,7 +68,6 @@
 
     const { width, height, dprScale } = getExportDimensions(appState.ratio);
 
-    // Switch MapEngine into deterministic 60fps Full HD mode
     window.MapEngine.startDeterministicExport(width, height, dprScale);
     await waitForMapTileSettled(map);
 
@@ -118,14 +125,6 @@
     }
   }
 
-  function renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight) {
-    compCtx.fillStyle = isNight ? '#060c18' : '#0f1c14';
-    compCtx.fillRect(0, 0, width, height);
-    compCtx.drawImage(mapCanvas, 0, 0, width, height);
-    compCtx.drawImage(overlayCanvas, 0, 0, width, height);
-    drawHudOnExport(compCtx, width, height);
-  }
-
   async function exportWithMp4Muxer({
     appState,
     map,
@@ -146,11 +145,7 @@
 
     const muxer = new Mp4Muxer.Muxer({
       target: new Mp4Muxer.ArrayBufferTarget(),
-      video: {
-        codec: 'avc',
-        width,
-        height
-      },
+      video: { codec: 'avc', width, height },
       fastStart: 'in-memory'
     });
 
@@ -173,16 +168,14 @@
           codec: c,
           width,
           height,
-          bitrate: 20_000_000, // 20 Mbps crisp Full HD bitrate
+          bitrate: 20_000_000,
           framerate: fps
         });
         if (support.supported) {
           selectedCodec = c;
           break;
         }
-      } catch {
-        // try next
-      }
+      } catch {}
     }
 
     if (!selectedCodec) return false;
@@ -197,13 +190,13 @@
 
     let frameIndex = 0;
     const frameDurationUs = Math.round(1_000_000 / fps);
-    const maxFrames = fps * 90; // 90s safety limit
+    const maxFrames = fps * 90;
 
     while (frameIndex < maxFrames && !encoderFailed) {
-      const { done, progress } = window.MapEngine.stepDeterministicFrame(dt);
+      const { done, progress, telemetry } = window.MapEngine.stepDeterministicFrame(dt);
       await waitForMapTileSettled(map);
 
-      renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
+      renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight, telemetry);
 
       while (encoder.encodeQueueSize > 6 && !encoderFailed) {
         await new Promise((r) => setTimeout(r, 8));
@@ -223,9 +216,11 @@
       recPercent.textContent = `${Math.min(100, Math.round(progress * 100))}%`;
 
       if (done) {
-        // Hold final destination frame smoothly for 0.4s (24 frames)
-        for (let tail = 0; tail < 24 && !encoderFailed; tail++) {
-          renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
+        // Hold final destination frame smoothly for 0.8s (48 frames) with arrival pulse
+        const tailFrames = 48;
+        for (let tail = 0; tail < tailFrames && !encoderFailed; tail++) {
+          const tailTelemetry = window.MapEngine.renderExportTailFrame((tail + 1) / tailFrames);
+          renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight, tailTelemetry);
           const timestampUs = frameIndex * frameDurationUs;
           const frame = new VideoFrame(compositeCanvas, {
             timestamp: timestampUs,
@@ -251,12 +246,9 @@
     muxer.finalize();
 
     const { buffer } = muxer.target;
-    if (!buffer || buffer.byteLength < 50_000) {
-      return false;
-    }
+    if (!buffer || buffer.byteLength < 50_000) return false;
 
-    const blob = new Blob([buffer], { type: 'video/mp4' });
-    triggerDownload(blob, filename);
+    triggerDownload(new Blob([buffer], { type: 'video/mp4' }), filename);
     return true;
   }
 
@@ -295,9 +287,9 @@
     const maxFrames = fps * 90;
 
     while (frameIndex < maxFrames) {
-      const { done, progress } = window.MapEngine.stepDeterministicFrame(dt);
+      const { done, progress, telemetry } = window.MapEngine.stepDeterministicFrame(dt);
       await waitForMapTileSettled(map);
-      renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight);
+      renderComposite(compCtx, mapCanvas, overlayCanvas, width, height, isNight, telemetry);
       recPercent.textContent = `${Math.min(100, Math.round(progress * 100))}%`;
       frameIndex++;
       if (done) break;
@@ -305,8 +297,7 @@
 
     await new Promise((resolve) => {
       recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: mime });
-        triggerDownload(blob, `${filenameBase}.${ext}`);
+        triggerDownload(new Blob(chunks, { type: mime }), `${filenameBase}.${ext}`);
         resolve();
       };
       if (recorder.state !== 'inactive') recorder.stop();
@@ -325,83 +316,5 @@
     URL.revokeObjectURL(url);
   }
 
-  function drawHudOnExport(c, canvasW, canvasH) {
-    const speedNum = document.getElementById('hud-speed').textContent || '0';
-    const covNum = document.getElementById('hud-covered').textContent || '0';
-    const totNum = document.getElementById('hud-total').textContent || '0';
-    const pctStr = document.getElementById('hud-progress-fill').style.width || '0%';
-    const pct = Math.max(0, Math.min(1, (parseFloat(pctStr) || 0) / 100));
-
-    const scale = Math.max(1, canvasW / 380);
-    const boxW = 180 * scale;
-    const boxH = 44 * scale;
-    const margin = 12 * scale;
-    const x = canvasW - boxW - margin;
-    const y = margin + 12 * scale;
-
-    c.save();
-    c.fillStyle = 'rgba(9, 13, 22, 0.76)';
-    c.beginPath();
-    c.roundRect(x, y, boxW, boxH, 12 * scale);
-    c.fill();
-
-    c.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-    c.lineWidth = 1.2 * scale;
-    c.stroke();
-
-    c.fillStyle = '#00e5ff';
-    c.font = `800 ${18 * scale}px Inter, sans-serif`;
-    c.textAlign = 'left';
-    c.textBaseline = 'alphabetic';
-    const speedX = x + 12 * scale;
-    const rowY = y + 23 * scale;
-    c.fillText(speedNum, speedX, rowY);
-
-    const numW = c.measureText(speedNum).width;
-    c.fillStyle = '#94a3b8';
-    c.font = `700 ${9.5 * scale}px Inter, sans-serif`;
-    c.fillText(' KM/H', speedX + numW, rowY);
-
-    c.fillStyle = '#22c55e';
-    c.font = `800 ${12 * scale}px Inter, sans-serif`;
-    c.textAlign = 'right';
-    c.fillText(`${covNum} / ${totNum} km`, x + boxW - 12 * scale, rowY);
-
-    const trackX = x + 12 * scale;
-    const trackY = y + 32 * scale;
-    const trackW = boxW - 24 * scale;
-    const trackH = 4.5 * scale;
-
-    c.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    c.beginPath();
-    c.roundRect(trackX, trackY, trackW, trackH, trackH / 2);
-    c.fill();
-
-    const fillW = trackW * pct;
-    if (fillW > 0) {
-      const grad = c.createLinearGradient(trackX, 0, trackX + trackW, 0);
-      grad.addColorStop(0, '#00e5ff');
-      grad.addColorStop(1, '#22c55e');
-      c.fillStyle = grad;
-      c.beginPath();
-      c.roundRect(trackX, trackY, fillW, trackH, trackH / 2);
-      c.fill();
-    }
-
-    const dotX = trackX + fillW;
-    const dotY = trackY + trackH / 2;
-    c.beginPath();
-    c.arc(dotX, dotY, 4.2 * scale, 0, Math.PI * 2);
-    c.fillStyle = '#ffffff';
-    c.fill();
-    c.lineWidth = 1.8 * scale;
-    c.strokeStyle = '#22c55e';
-    c.stroke();
-
-    c.restore();
-  }
-
-  window.VideoExporter = {
-    startExport
-  };
+  window.VideoExporter = { startExport };
 })();
