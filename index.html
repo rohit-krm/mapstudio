@@ -194,29 +194,27 @@
       </button>
     </header>
 
-    <!-- Route Selector & Click-Mode Toolbar -->
+    <!-- Clean 2-Option Toolbar + Child Controls under Draw Route -->
     <div class="preview-toolbar">
       <div class="toolbar-group">
-        <span class="toolbar-label">1. Action:</span>
+        <span class="toolbar-label">Mode:</span>
         <div class="segmented-group compact-seg" id="preview-click-mode">
           <button type="button" data-clickmode="route" class="seg-btn active">🛣️ Select / Draw Route</button>
           <button type="button" data-clickmode="stop" class="seg-btn">📍 Add Stop on Road</button>
         </div>
-      </div>
 
-      <div class="toolbar-group" id="routing-engine-wrap">
-        <span class="toolbar-label">2. Path Style:</span>
-        <div class="segmented-group compact-seg" id="preview-routing-type">
-          <button type="button" data-routetype="auto" class="seg-btn active">Auto Road</button>
-          <button type="button" data-routetype="draw" class="seg-btn">✏️ Draw Path (Direct)</button>
+        <!-- Child Buttons shown when "Select / Draw Route" is active -->
+        <div class="segmented-group compact-seg" id="route-submode-kids" style="border-color: rgba(0,229,255,0.4);">
+          <button type="button" data-submode="move" class="seg-btn active">✋ Move Map</button>
+          <button type="button" data-submode="draw" class="seg-btn">✏️ Draw Bypass</button>
         </div>
       </div>
 
       <div id="alt-routes-bar" class="alt-routes-bar"></div>
 
       <div class="toolbar-actions">
-        <button type="button" id="btn-undo-via" class="btn-ghost-sm" title="Undo last point">↶ Undo</button>
-        <button type="button" id="btn-clear-via" class="btn-ghost-sm" title="Reset route points">✕ Reset</button>
+        <button type="button" id="btn-undo-via" class="btn-ghost-sm" title="Undo last drawn bypass">↶ Undo</button>
+        <button type="button" id="btn-clear-via" class="btn-ghost-sm" title="Reset to original auto road">✕ Reset</button>
         <span id="preview-dist-pill" class="distance-badge">कुल दूरी: -- km</span>
       </div>
     </div>
@@ -226,7 +224,7 @@
       <div class="preview-map-wrap">
         <div id="preview-map-container"></div>
         <div id="preview-helper-banner" class="preview-helper-banner">
-          🛣️ Auto Road: मेन रोड मोड़ने के लिए क्लिक करें, या गाँव की गली के लिए ऊपर <b>✏️ Draw Path (Direct)</b> चुनें
+          ✋ <b>Move Map</b>: मैप खिसकाकर सही जगह पर लाएं, फिर <b>✏️ Draw Bypass</b> दबाकर लाइन से रास्ता जोड़ें
         </div>
 
         <!-- Inline Quick Stop Name Popover when user clicks on route -->
