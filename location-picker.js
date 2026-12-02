@@ -27,96 +27,62 @@
     );
   }
 
-  // Jumps to an approximate town/block/village center so user can drag pin to exact spot
-  async function findApproximateLocation(rawQuery, biasCenter = { lat: 25.75, lng: 82.68 }) {
+  async function resolveViaBackend(queryText) {
+    try {
+      const res = await fetch('/api/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: queryText })
+      });
+      const data = await res.json();
+      if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
+        return { lat: data.lat, lng: data.lng, source: data.source || 'resolve' };
+      }
+    } catch {}
+    return null;
+  }
+
+  // Jumps to exact pin (for Google Maps link/Plus Code) or approximate town/district center via /api/resolve
+  async function findApproximateLocation(rawQuery) {
     const q = (rawQuery || '').trim();
     if (!q) return null;
 
-    // 1. Direct Google Maps URL, Plus Code, or Coordinates via /api/resolve
-    if (isDirectLinkOrCoords(q)) {
-      try {
-        const res = await fetch('/api/resolve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: q })
-        });
-        const data = await res.json();
-        if (res.ok && Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
-          return { lat: data.lat, lng: data.lng, zoom: 16, source: data.source || 'exact' };
-        }
-      } catch {}
+    // 1. Try direct resolution first (handles Google Maps links, Plus Codes, coordinates, and known place names)
+    const direct = await resolveViaBackend(q);
+    if (direct) {
+      return {
+        lat: direct.lat,
+        lng: direct.lng,
+        zoom: isDirectLinkOrCoords(q) ? 16 : 14,
+        source: isDirectLinkOrCoords(q) ? 'exact' : 'approx'
+      };
     }
 
-    // 2. Smart Approx Text Lookup (biased to UP / current map center, trying full text then town/district)
+    // 2. Fallback to broader town/district name if specific village/temple wasn't in OSM
     const words = q.split(/[\s,]+/).filter(Boolean);
-    const candidates = [q];
     if (words.length > 1) {
-      candidates.push(words.slice(-2).join(' ')); // e.g. "sikrara jaunpur" or "jaunpur"
-      candidates.push(words[words.length - 1]);
-    }
-
-    for (const term of candidates) {
-      try {
-        const viewbox = `${biasCenter.lng - 1.2},${biasCenter.lat + 1.2},${biasCenter.lng + 1.2},${biasCenter.lat - 1.2}`;
-        const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&viewbox=${viewbox}&limit=3&q=${encodeURIComponent(term)}`;
-        const res = await fetch(url);
-        const arr = await res.json();
-        if (Array.isArray(arr) && arr.length > 0) {
-          // Pick result closest to biasCenter (Jaunpur/UP)
-          arr.sort(
-            (a, b) =>
-              Math.hypot(parseFloat(a.lat) - biasCenter.lat, parseFloat(a.lon) - biasCenter.lng) -
-              Math.hypot(parseFloat(b.lat) - biasCenter.lat, parseFloat(b.lon) - biasCenter.lng)
-          );
-          const best = arr[0];
-          const lat = parseFloat(best.lat);
-          const lng = parseFloat(best.lon);
-          if (Number.isFinite(lat) && Number.isFinite(lng)) {
-            return {
-              lat,
-              lng,
-              zoom: term === q ? 14.5 : 13,
-              source: 'approx'
-            };
-          }
+      const broaderTerms = [words.slice(-2).join(' '), words[words.length - 1]];
+      for (const term of broaderTerms) {
+        if (term.toLowerCase() === q.toLowerCase()) continue;
+        const approx = await resolveViaBackend(term);
+        if (approx) {
+          return {
+            lat: approx.lat,
+            lng: approx.lng,
+            zoom: 13,
+            source: 'approx'
+          };
         }
-      } catch {}
+      }
     }
 
     return null;
   }
 
-  async function updatePickerLocationDetails(lat, lng) {
+  function updatePickerCoordinatesOnly(lat, lng) {
     pickerSelectedCoords = { lat, lng };
     els.coordsReadout.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    els.placeName.textContent = 'स्थान का नाम खोजा जा रहा है...';
-
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1`;
-      const res = await fetch(url);
-      const data = await res.json();
-      const addr = data.address || {};
-      const localName =
-        addr.village ||
-        addr.hamlet ||
-        addr.suburb ||
-        addr.town ||
-        addr.city ||
-        addr.county ||
-        '';
-      const district = addr.state_district || addr.county || '';
-      const shortDisplay = [localName, district !== localName ? district : '']
-        .filter(Boolean)
-        .join(', ');
-
-      pickerDetectedName = localName;
-      els.placeName.textContent = shortDisplay
-        ? `📍 चुना गया स्थान: ${shortDisplay}`
-        : `📍 Pin: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    } catch {
-      pickerDetectedName = '';
-      els.placeName.textContent = `📍 Pin: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    }
+    els.placeName.textContent = `📍 Pin Locked: ${lat.toFixed(5)}, ${lng.toFixed(5)} (Confirm दबाएं)`;
   }
 
   function switchPickerLayer(layerType) {
@@ -153,7 +119,7 @@
 
     els.searchInput.value = '';
     els.modal.classList.remove('hidden');
-    updatePickerLocationDetails(initLat, initLng);
+    updatePickerCoordinatesOnly(initLat, initLng);
 
     if (!pickerMap) {
       pickerMap = new maplibregl.Map({
@@ -206,12 +172,12 @@
 
       pickerMarker.on('dragend', () => {
         const pos = pickerMarker.getLngLat();
-        updatePickerLocationDetails(pos.lat, pos.lng);
+        updatePickerCoordinatesOnly(pos.lat, pos.lng);
       });
 
       pickerMap.on('click', (e) => {
         pickerMarker.setLngLat([e.lngLat.lng, e.lngLat.lat]);
-        updatePickerLocationDetails(e.lngLat.lat, e.lngLat.lng);
+        updatePickerCoordinatesOnly(e.lngLat.lat, e.lngLat.lng);
       });
     } else {
       setTimeout(() => {
@@ -230,17 +196,16 @@
     els.btnSearch.textContent = '⏳...';
 
     try {
-      const c = pickerMap.getCenter();
-      const found = await findApproximateLocation(q, { lat: c.lat, lng: c.lng });
+      const found = await findApproximateLocation(q);
       if (found) {
         pickerMap.flyTo({ center: [found.lng, found.lat], zoom: found.zoom });
         pickerMarker.setLngLat([found.lng, found.lat]);
-        updatePickerLocationDetails(found.lat, found.lng);
+        updatePickerCoordinatesOnly(found.lat, found.lng);
         if (found.source === 'approx' && notifyFn) {
-          notifyFn('नज़दीकी इलाके पर मैप आ गया है — अब पिन को खिसकाकर सटीक जगह सेट करें');
+          notifyFn('नज़दीकी इलाके पर मैप आ गया है — अब पिन खिसकाकर सटीक जगह लॉक करें');
         }
       } else if (notifyFn) {
-        notifyFn('यह नाम नहीं मिला — कृपया तहसील/बाज़ार (जैसे: सिकरारा, मछलीशहर) या Google Maps लिंक डालें');
+        notifyFn('यह नाम नहीं मिला — कृपया शहर/बाज़ार (जैसे: Varanasi, Sikrara) या Google Maps लिंक डालें');
       }
     } finally {
       els.btnSearch.disabled = false;
@@ -264,7 +229,6 @@
     }
   });
 
-  // Auto-jump immediately when user pastes a Google Maps link or Plus Code into picker search
   els.searchInput.addEventListener('paste', () => {
     setTimeout(() => {
       if (isDirectLinkOrCoords(els.searchInput.value.trim())) {
