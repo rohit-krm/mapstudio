@@ -10,7 +10,6 @@
   let computedStops = [];
   let sharpTurns = [];
   let wheelPhase = 0;
-  let smoothedBearing = null;
   let smoothedScreenAngle = null;
   let smoothedSteer = 0;
   let smoothedZoom = null;
@@ -112,7 +111,6 @@
     state = newState;
     progress = 0;
     lastTimestamp = null;
-    smoothedBearing = null;
     smoothedScreenAngle = null;
     smoothedSteer = 0;
     smoothedZoom = null;
@@ -144,7 +142,7 @@
       center: startCoord,
       zoom: initialZoom,
       pitch: initialPitch,
-      bearing: 0,
+      bearing: 0, // Strictly North-Up so map never rotates wildly on turns
       fadeDuration: 0,
       maxTileCacheSize: 400,
       preserveDrawingBuffer: true,
@@ -475,7 +473,6 @@
       isBraking = true;
     }
 
-    // Spring-damped camera zoom & pitch during travel so zoom never pumps abruptly
     if (smoothedZoom === null || isIntroOrOutro) {
       smoothedZoom = targetZoom;
     } else {
@@ -503,29 +500,18 @@
       { units: 'kilometers' }
     );
 
-    const rawBearing = turf.bearing(
-      coveredKm < totalKm - tangentStepKm ? currentPt : lookBehindPt,
-      coveredKm < totalKm - tangentStepKm ? lookAheadPt : currentPt
-    );
-
-    if (smoothedBearing === null) {
-      smoothedBearing = rawBearing;
-    } else {
-      const diff = ((rawBearing - smoothedBearing + 540) % 360) - 180;
-      smoothedBearing += diff * 0.08;
-    }
-
     if (coveredKm > 0.005) {
       const sliced = turf.lineSliceAlong(routeLine, 0, coveredKm, { units: 'kilometers' });
       const activeSrc = map.getSource('active-route');
       if (activeSrc) activeSrc.setData(sliced);
     }
 
+    // Keep map orientation locked North-Up (bearing: 0) so screen never spins disorientingly
     map.jumpTo({
       center: currentPt.geometry.coordinates,
       zoom: smoothedZoom,
       pitch: smoothedPitch,
-      bearing: state.mode === 'flight' ? smoothedBearing * 0.2 : smoothedBearing * 0.38
+      bearing: 0
     });
 
     const p1 = map.project(
@@ -597,7 +583,10 @@
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 1. Intermediate Stops
+    // 1. Subtle Translucent Cardinal Directions on all 4 sides (उत्तर, पूर्व, दक्षिण, पश्चिम)
+    drawTranslucentCompassDirections(ctx, w, h);
+
+    // 2. Intermediate Stops
     if (state.mode !== 'flight' && camZoom >= 9.5) {
       computedStops.forEach((stop, idx) => {
         const screenPt = map.project(stop.coord);
@@ -609,7 +598,7 @@
       });
     }
 
-    // 2. Start & Destination Badges (Destination supports Google-style Teardrop Photo Pin!)
+    // 3. Start & Destination Badges
     const startPt = map.project(state.routeCoords[0]);
     const endPt = map.project(state.routeCoords[state.routeCoords.length - 1]);
 
@@ -626,7 +615,7 @@
       destinationPhotoImg
     );
 
-    // 3. Draw 2.5D Isometric Vehicle
+    // 4. Draw World-Plane 3D Vehicle
     const vPt = map.project(vehicleLngLat);
     const drawX = Number.isFinite(vPt.x) ? vPt.x : w / 2;
     const drawY = Number.isFinite(vPt.y) ? vPt.y : h / 2;
@@ -642,6 +631,7 @@
       isNight,
       steerAngle,
       pitch: camPitch,
+      headingRad: screenAngleRad,
       altitude: Math.sin(travelFrac * Math.PI)
     };
 
@@ -654,9 +644,86 @@
     }
 
     ctx.restore();
+
+    // 5. Bottom-Left Export Watermark (Date / Date+Time / Custom Text)
+    drawBottomLeftWatermark(ctx, w, h, state);
   }
 
-  // Draws Google-style Teardrop Location Pin with optional circular photo inside
+  function drawTranslucentCompassDirections(c, w, h) {
+    c.save();
+    c.font = '700 11px "Noto Sans Devanagari", "Inter", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+
+    const labels = [
+      { text: '▲ उत्तर (N)', x: w / 2, y: 15 },
+      { text: '▼ दक्षिण (S)', x: w / 2, y: h - 15 },
+      { text: 'पूर्व (E) ▶', x: w - 34, y: h / 2 },
+      { text: '◀ पश्चिम (W)', x: 38, y: h / 2 }
+    ];
+
+    labels.forEach((item) => {
+      c.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      c.shadowBlur = 4;
+      c.fillStyle = 'rgba(248, 250, 252, 0.42)';
+      c.fillText(item.text, item.x, item.y);
+    });
+
+    c.restore();
+  }
+
+  function formatWatermarkStamp(mode) {
+    if (!mode || mode === 'off') return '';
+    const now = new Date();
+    const day = String(now.getDate()).padStart(2, '0');
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const dateStr = `${day} ${monthNames[now.getMonth()]} ${now.getFullYear()}`;
+    if (mode === 'date') return dateStr;
+
+    const timeStr = now.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+    return `${dateStr} • ${timeStr}`;
+  }
+
+  function drawBottomLeftWatermark(c, w, h, appSt) {
+    if (!appSt) return;
+    const wmMode = appSt.watermarkMode || 'off';
+    const customTxt = (appSt.watermarkText || '').trim();
+    if (wmMode === 'off' && !customTxt) return;
+
+    const stamp = formatWatermarkStamp(wmMode);
+    const parts = [customTxt, stamp].filter(Boolean);
+    if (!parts.length) return;
+
+    const fullText = parts.join('  |  ');
+
+    c.save();
+    c.font = '600 10.5px "Noto Sans Devanagari", "Inter", sans-serif';
+    const textW = c.measureText(fullText).width;
+    const padX = 8;
+    const boxW = Math.min(w - 24, textW + padX * 2);
+    const boxH = 21;
+    const x = 10;
+    const y = h - boxH - 10;
+
+    c.fillStyle = 'rgba(9, 13, 22, 0.56)';
+    roundRect(c, x, y, boxW, boxH, 6);
+    c.fill();
+
+    c.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    c.lineWidth = 1;
+    c.stroke();
+
+    c.fillStyle = 'rgba(248, 250, 252, 0.82)';
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+    c.fillText(fullText, x + padX, y + boxH / 2 + 0.5, boxW - padX * 2);
+    c.restore();
+  }
+
   function drawTeardropPhotoPin(c, tipX, tipY, pinColor, photoImg) {
     const r = 21;
     const centerY = tipY - 34;
@@ -666,7 +733,6 @@
     c.shadowBlur = 10;
     c.shadowOffsetY = 3;
 
-    // Teardrop outer shell
     c.beginPath();
     c.arc(tipX, centerY, r, Math.PI * 0.82, Math.PI * 0.18, false);
     c.quadraticCurveTo(tipX + 7, tipY - 12, tipX, tipY);
@@ -680,14 +746,12 @@
     c.strokeStyle = '#ffffff';
     c.stroke();
 
-    // Circular photo inside the pin head
     const innerR = r - 3.5;
     c.save();
     c.beginPath();
     c.arc(tipX, centerY, innerR, 0, Math.PI * 2);
     c.clip();
 
-    // Cover-fit image into circle
     const iw = photoImg.naturalWidth || photoImg.width;
     const ih = photoImg.naturalHeight || photoImg.height;
     const scale = Math.max((innerR * 2) / iw, (innerR * 2) / ih);
@@ -705,7 +769,6 @@
 
     c.save();
 
-    // Anchor dot on road
     c.beginPath();
     c.arc(x, y, 6.5, 0, Math.PI * 2);
     c.fillStyle = pinColor;
@@ -717,7 +780,7 @@
     let badgeOffsetAbove = 12;
     if (!isStart && photoImg) {
       drawTeardropPhotoPin(c, x, y - 4, pinColor, photoImg);
-      badgeOffsetAbove = 64; // Place label cleanly right above the teardrop photo pin
+      badgeOffsetAbove = 64;
     }
 
     c.font = '800 15px "Noto Sans Devanagari", "Inter", sans-serif';
@@ -809,16 +872,6 @@
     c.restore();
   }
 
-  function roundRect(c, x, y, w, h, r) {
-    c.beginPath();
-    c.moveTo(x + r, y);
-    c.arcTo(x + w, y, x + w, y + h, r);
-    c.arcTo(x + w, y + h, x, y + h, r);
-    c.arcTo(x, y + h, x, y, r);
-    c.arcTo(x, y, x + w, y, r);
-    c.closePath();
-  }
-
   function easeInOutCubic(t) {
     return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   }
@@ -838,7 +891,6 @@
   function replay(onDone) {
     progress = 0;
     lastTimestamp = null;
-    smoothedBearing = null;
     smoothedScreenAngle = null;
     smoothedSteer = 0;
     smoothedZoom = null;
