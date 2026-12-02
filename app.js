@@ -1,13 +1,8 @@
 (function () {
-  const STORAGE_KEY = 'mapstudio_pro_state_v8';
+  const STORAGE_KEY = 'mapstudio_pro_state_v9';
 
   const defaultState = {
-    start: {
-      query: '',
-      label: '',
-      lat: null,
-      lng: null
-    },
+    start: { query: '', label: '', lat: null, lng: null },
     end: {
       query: 'Jaunpur, Uttar Pradesh',
       label: 'जौनपुर',
@@ -61,28 +56,11 @@
     btnAiStops: document.getElementById('btn-ai-stops'),
     btnPasteStops: document.getElementById('btn-paste-stops'),
     btnAddStop: document.getElementById('btn-add-stop'),
-    haltSecondsWrap: document.getElementById('halt-seconds-wrap'),
-    haltSeconds: document.getElementById('halt-seconds'),
     stopsContainer: document.getElementById('stops-container'),
     pasteModal: document.getElementById('paste-modal'),
     pasteTextarea: document.getElementById('paste-textarea'),
     btnCancelPaste: document.getElementById('btn-cancel-paste'),
     btnApplyPaste: document.getElementById('btn-apply-paste'),
-    setupSpeed: document.getElementById('setup-speed'),
-    setupSpeedVal: document.getElementById('setup-speed-val'),
-    setupZoom: document.getElementById('setup-zoom'),
-    setupZoomVal: document.getElementById('setup-zoom-val'),
-    setupTilt: document.getElementById('setup-tilt'),
-    setupTiltVal: document.getElementById('setup-tilt-val'),
-    setupTurnZoom: document.getElementById('setup-turn-zoom'),
-    setupTurnZoomVal: document.getElementById('setup-turn-zoom-val'),
-    setupTurnSlow: document.getElementById('setup-turn-slow'),
-    setupTurnSlowVal: document.getElementById('setup-turn-slow-val'),
-    setupWmText: document.getElementById('setup-wm-text'),
-    toggleEarthIn: document.getElementById('toggle-earth-in'),
-    toggleEarthOut: document.getElementById('toggle-earth-out'),
-    setupPathColor: document.getElementById('setup-path-color'),
-    setupBorderColor: document.getElementById('setup-border-color'),
     btnLaunchStudio: document.getElementById('btn-launch-studio'),
     btnBackSetup: document.getElementById('btn-back-setup'),
     btnResetAll: document.getElementById('btn-reset-all'),
@@ -98,10 +76,15 @@
     liveZoomVal: document.getElementById('live-zoom-val'),
     liveTilt: document.getElementById('live-tilt'),
     liveTiltVal: document.getElementById('live-tilt-val'),
+    liveEarthIn: document.getElementById('live-earth-in'),
+    liveEarthOut: document.getElementById('live-earth-out'),
     liveTurnZoom: document.getElementById('live-turn-zoom'),
     liveTurnZoomVal: document.getElementById('live-turn-zoom-val'),
     liveTurnSlow: document.getElementById('live-turn-slow'),
     liveTurnSlowVal: document.getElementById('live-turn-slow-val'),
+    liveStopBehavior: document.getElementById('live-stop-behavior'),
+    liveHaltWrap: document.getElementById('live-halt-wrap'),
+    liveHaltSeconds: document.getElementById('live-halt-seconds'),
     liveWmMode: document.getElementById('live-wm-mode'),
     liveWmText: document.getElementById('live-wm-text'),
     livePathColor: document.getElementById('live-path-color'),
@@ -148,10 +131,8 @@
       els.stopsModeHint.textContent =
         appState.mode === 'train'
           ? '🚆 Train मोड: मुख्य रेलवे स्टेशनों के 1-शब्द हिंदी नाम और दूरी डालें'
-          : '🛣️ Road मोड: अगले स्टेप में सीधे मैप पर क्लिक करके भी स्टॉप जोड़ सकेंगे';
+          : '🛣️ Road मोड: अगले स्टेप में सीधे सैटलाइट मैप पर क्लिक करके भी स्टॉप जोड़ सकेंगे';
     }
-
-    els.haltSecondsWrap.classList.toggle('hidden', appState.stopBehavior !== 'halt');
   }
 
   function hydrateUI() {
@@ -175,28 +156,6 @@
       els.btnClearPinPhoto.classList.add('hidden');
     }
 
-    els.haltSeconds.value = appState.haltSeconds || 1.5;
-    els.setupSpeed.value = appState.maxSpeed;
-    els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
-    els.setupZoom.value = appState.routeZoom;
-    els.setupZoomVal.textContent = `${appState.routeZoom.toFixed(1)}x`;
-    els.setupTilt.value = appState.tilt;
-    els.setupTiltVal.textContent = `${appState.tilt}°`;
-    els.setupTurnZoom.value = appState.turnZoomIntensity ?? 40;
-    els.setupTurnZoomVal.textContent = `${appState.turnZoomIntensity ?? 40}%`;
-    els.setupTurnSlow.value = appState.turnSlowIntensity ?? 55;
-    els.setupTurnSlowVal.textContent = `${appState.turnSlowIntensity ?? 55}%`;
-
-    els.setupWmText.value = appState.watermarkText || '';
-    document.querySelectorAll('#watermark-mode-selector .seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.wmmode === (appState.watermarkMode || 'off'));
-    });
-
-    els.toggleEarthIn.checked = !!appState.earthZoomIn;
-    els.toggleEarthOut.checked = !!appState.earthZoomOut;
-    els.setupPathColor.value = appState.pathColor;
-    els.setupBorderColor.value = appState.borderColor;
-
     document.querySelectorAll('#mode-selector .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === appState.mode);
     });
@@ -205,9 +164,6 @@
     });
     document.querySelectorAll('#theme-selector .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.theme === appState.theme);
-    });
-    document.querySelectorAll('#stop-behavior-selector .seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.behavior === appState.stopBehavior);
     });
 
     updateModeDependentUI();
@@ -235,7 +191,6 @@
     els.btnClearPinPhoto.classList.add('hidden');
   });
 
-  // Connect Map Pin Picker (Part 1 Module)
   function handlePinConfirmed({ type, lat, lng, detectedName }) {
     const coordStr = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
     appState[type].lat = lat;
@@ -270,7 +225,6 @@
     window.LocationPicker.open('end', appState, handlePinConfirmed, showToast);
   });
 
-  // Resolve location input ONLY on paste of link/coords or when Calculate/Preview is clicked (no typing dropdowns!)
   async function resolveEndpoint(type) {
     const inputEl = type === 'start' ? els.startQuery : els.endQuery;
     const statusEl = type === 'start' ? els.startStatus : els.endStatus;
@@ -499,7 +453,7 @@
     }
   });
 
-  // Form Event Listeners
+  // Setup Form Listeners
   els.startLabel.addEventListener('input', () => {
     appState.start.label = els.startLabel.value;
     saveState();
@@ -545,85 +499,6 @@
     });
   });
 
-  document.querySelectorAll('#stop-behavior-selector .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#stop-behavior-selector .seg-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      appState.stopBehavior = btn.dataset.behavior;
-      updateModeDependentUI();
-      saveState();
-    });
-  });
-
-  document.querySelectorAll('#watermark-mode-selector .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#watermark-mode-selector .seg-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      appState.watermarkMode = btn.dataset.wmmode;
-      saveState();
-    });
-  });
-
-  els.setupWmText.addEventListener('input', () => {
-    appState.watermarkText = els.setupWmText.value;
-    saveState();
-  });
-
-  els.haltSeconds.addEventListener('input', () => {
-    appState.haltSeconds = Math.max(0.5, Math.min(5, parseFloat(els.haltSeconds.value) || 1.5));
-    saveState();
-  });
-
-  els.setupSpeed.addEventListener('input', () => {
-    appState.maxSpeed = Number(els.setupSpeed.value);
-    els.setupSpeedVal.textContent = `${appState.maxSpeed} km/h`;
-    saveState();
-  });
-
-  els.setupZoom.addEventListener('input', () => {
-    appState.routeZoom = Number(els.setupZoom.value);
-    els.setupZoomVal.textContent = `${appState.routeZoom.toFixed(1)}x`;
-    saveState();
-  });
-
-  els.setupTilt.addEventListener('input', () => {
-    appState.tilt = Number(els.setupTilt.value);
-    els.setupTiltVal.textContent = `${appState.tilt}°`;
-    saveState();
-  });
-
-  els.setupTurnZoom.addEventListener('input', () => {
-    appState.turnZoomIntensity = Number(els.setupTurnZoom.value);
-    els.setupTurnZoomVal.textContent = `${appState.turnZoomIntensity}%`;
-    saveState();
-  });
-
-  els.setupTurnSlow.addEventListener('input', () => {
-    appState.turnSlowIntensity = Number(els.setupTurnSlow.value);
-    els.setupTurnSlowVal.textContent = `${appState.turnSlowIntensity}%`;
-    saveState();
-  });
-
-  els.toggleEarthIn.addEventListener('change', () => {
-    appState.earthZoomIn = els.toggleEarthIn.checked;
-    saveState();
-  });
-
-  els.toggleEarthOut.addEventListener('change', () => {
-    appState.earthZoomOut = els.toggleEarthOut.checked;
-    saveState();
-  });
-
-  els.setupPathColor.addEventListener('input', () => {
-    appState.pathColor = els.setupPathColor.value;
-    saveState();
-  });
-
-  els.setupBorderColor.addEventListener('input', () => {
-    appState.borderColor = els.setupBorderColor.value;
-    saveState();
-  });
-
   els.btnResetAll.addEventListener('click', () => {
     localStorage.removeItem(STORAGE_KEY);
     appState = structuredClone(defaultState);
@@ -632,13 +507,30 @@
     showToast('Settings reset to default');
   });
 
+  // Studio Tab Switcher
+  document.querySelectorAll('#studio-dock-tabs .dock-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('#studio-dock-tabs .dock-tab-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === target);
+      });
+      document.querySelectorAll('.dock-tab-panel').forEach((panel) => {
+        panel.classList.toggle('hidden', panel.id !== `tab-panel-${target}`);
+      });
+    });
+  });
+
   // Studio & Export Controls
   function syncLiveControlsToState() {
     appState.maxSpeed = Number(els.liveSpeed.value) || appState.maxSpeed;
     appState.routeZoom = Number(els.liveZoom.value) || appState.routeZoom;
     appState.tilt = Number(els.liveTilt.value);
+    appState.earthZoomIn = els.liveEarthIn.checked;
+    appState.earthZoomOut = els.liveEarthOut.checked;
     appState.turnZoomIntensity = Number(els.liveTurnZoom.value);
     appState.turnSlowIntensity = Number(els.liveTurnSlow.value);
+    appState.stopBehavior = els.liveStopBehavior.value || 'slow';
+    appState.haltSeconds = Math.max(0.5, Math.min(5, parseFloat(els.liveHaltSeconds.value) || 1.5));
     appState.watermarkMode = els.liveWmMode.value || 'off';
     appState.watermarkText = els.liveWmText.value || '';
     appState.pathColor = els.livePathColor.value;
@@ -665,10 +557,15 @@
     els.liveZoomVal.textContent = appState.routeZoom.toFixed(1);
     els.liveTilt.value = appState.tilt;
     els.liveTiltVal.textContent = `${appState.tilt}°`;
+    els.liveEarthIn.checked = !!appState.earthZoomIn;
+    els.liveEarthOut.checked = !!appState.earthZoomOut;
     els.liveTurnZoom.value = appState.turnZoomIntensity ?? 40;
     els.liveTurnZoomVal.textContent = `${appState.turnZoomIntensity ?? 40}%`;
     els.liveTurnSlow.value = appState.turnSlowIntensity ?? 55;
     els.liveTurnSlowVal.textContent = `${appState.turnSlowIntensity ?? 55}%`;
+    els.liveStopBehavior.value = appState.stopBehavior || 'slow';
+    els.liveHaltSeconds.value = appState.haltSeconds || 1.5;
+    els.liveHaltWrap.classList.toggle('hidden', appState.stopBehavior !== 'halt');
     els.liveWmMode.value = appState.watermarkMode || 'off';
     els.liveWmText.value = appState.watermarkText || '';
     els.livePathColor.value = appState.pathColor;
@@ -740,7 +637,7 @@
   els.liveSpeed.addEventListener('input', () => {
     appState.maxSpeed = Number(els.liveSpeed.value);
     els.liveSpeedVal.textContent = appState.maxSpeed;
-    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+    saveState();
   });
 
   els.liveZoom.addEventListener('input', () => {
@@ -755,39 +652,36 @@
     if (window.MapEngine) window.MapEngine.updateConfig(appState);
   });
 
+  els.liveEarthIn.addEventListener('change', syncLiveControlsToState);
+  els.liveEarthOut.addEventListener('change', syncLiveControlsToState);
+
   els.liveTurnZoom.addEventListener('input', () => {
     appState.turnZoomIntensity = Number(els.liveTurnZoom.value);
     els.liveTurnZoomVal.textContent = `${appState.turnZoomIntensity}%`;
-    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+    saveState();
   });
 
   els.liveTurnSlow.addEventListener('input', () => {
     appState.turnSlowIntensity = Number(els.liveTurnSlow.value);
     els.liveTurnSlowVal.textContent = `${appState.turnSlowIntensity}%`;
-    if (window.MapEngine) window.MapEngine.updateConfig(appState);
-  });
-
-  els.liveWmMode.addEventListener('change', () => {
-    appState.watermarkMode = els.liveWmMode.value;
     saveState();
-    if (window.MapEngine) window.MapEngine.updateConfig(appState);
   });
 
-  els.liveWmText.addEventListener('input', () => {
-    appState.watermarkText = els.liveWmText.value;
+  els.liveStopBehavior.addEventListener('change', () => {
+    appState.stopBehavior = els.liveStopBehavior.value;
+    els.liveHaltWrap.classList.toggle('hidden', appState.stopBehavior !== 'halt');
     saveState();
-    if (window.MapEngine) window.MapEngine.updateConfig(appState);
   });
 
-  els.livePathColor.addEventListener('input', () => {
-    appState.pathColor = els.livePathColor.value;
-    if (window.MapEngine) window.MapEngine.updateConfig(appState);
+  els.liveHaltSeconds.addEventListener('input', () => {
+    appState.haltSeconds = Math.max(0.5, Math.min(5, parseFloat(els.liveHaltSeconds.value) || 1.5));
+    saveState();
   });
 
-  els.liveBorderColor.addEventListener('input', () => {
-    appState.borderColor = els.liveBorderColor.value;
-    if (window.MapEngine) window.MapEngine.updateConfig(appState);
-  });
+  els.liveWmMode.addEventListener('change', syncLiveControlsToState);
+  els.liveWmText.addEventListener('input', syncLiveControlsToState);
+  els.livePathColor.addEventListener('input', syncLiveControlsToState);
+  els.liveBorderColor.addEventListener('input', syncLiveControlsToState);
 
   els.btnExportVideo.addEventListener('click', () => {
     syncLiveControlsToState();
