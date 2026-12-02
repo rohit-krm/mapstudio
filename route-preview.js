@@ -1,17 +1,16 @@
 (function () {
   let previewMap = null;
   let state = null;
-  let routeHistory = []; // Stack of route coordinate arrays for Undo
+  let routeHistory = []; // Stack of previous route coords for Undo
   let stopMarkers = [];
   let startMarker = null;
   let endMarker = null;
 
   let clickMode = 'route';     // 'route' | 'stop'
-  let routeSubMode = 'move';   // 'move' | 'draw' (kids under Select / Draw Route)
+  let routeSubMode = 'move';   // 'move' | 'tap' | 'draw'
   let altRoutes = [];
   let activeRouteIdx = 0;
 
-  // Freehand Wire-Bypass Drawing state
   let isDrawingStroke = false;
   let currentStrokeCoords = [];
 
@@ -35,8 +34,19 @@
     btnPopoverCancel: document.getElementById('btn-popover-cancel'),
     btnPopoverSave: document.getElementById('btn-popover-save'),
     stopsCount: document.getElementById('preview-stops-count'),
-    stopsList: document.getElementById('preview-stops-list')
+    stopsList: document.getElementById('preview-stops-list'),
+    toastBox: document.getElementById('toast-box')
   };
+
+  function showPreviewToast(msg, duration = 3400) {
+    if (!els.toastBox) return;
+    els.toastBox.textContent = msg;
+    els.toastBox.classList.remove('hidden');
+    clearTimeout(els.toastBox._timer);
+    els.toastBox._timer = setTimeout(() => {
+      els.toastBox.classList.add('hidden');
+    }, duration);
+  }
 
   function getPreviewMapStyle() {
     return {
@@ -163,7 +173,6 @@
       }
     });
 
-    // Live Glowing Wire Stroke while user draws bypass
     previewMap.addLayer({
       id: 'preview-live-stroke-line',
       type: 'line',
@@ -178,7 +187,6 @@
     });
   }
 
-  // Lock map drag when "Draw Bypass" is active (unless Ctrl is held on desktop)
   function applyMapInteractionLock() {
     if (!previewMap) return;
     const isDrawActive = clickMode === 'route' && routeSubMode === 'draw';
@@ -191,11 +199,11 @@
     } else {
       previewMap.dragPan.enable();
       previewMap.doubleClickZoom.enable();
-      canvas.style.cursor = clickMode === 'stop' ? 'cell' : 'grab';
+      canvas.style.cursor =
+        clickMode === 'stop' ? 'cell' : routeSubMode === 'tap' ? 'pointer' : 'grab';
     }
   }
 
-  // Allow holding Ctrl on desktop to temporarily pan even inside Draw Bypass mode
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Control' && previewMap && clickMode === 'route' && routeSubMode === 'draw') {
       previewMap.dragPan.enable();
@@ -212,7 +220,78 @@
     }
   });
 
-  // Mouse & Mobile Touch Freehand Wire-Bypass Splice Events
+  // =========================================================================
+  // 1. TAP EXTERNAL / ALTERNATIVE ROAD INTELLIGENCE
+  // =========================================================================
+  async function handleTapRoad(clickedLngLat) {
+    if (!state || state.mode === 'flight') return;
+    const chosen = altRoutes[activeRouteIdx];
+    const startPt = [state.start.lng, state.start.lat];
+    const endPt = [state.end.lng, state.end.lat];
+    const tapPt = [clickedLngLat.lng, clickedLngLat.lat];
+
+    // Check if user tapped on one of the already-loaded alternative dashed routes first
+    for (let i = 0; i < altRoutes.length; i++) {
+      if (i === activeRouteIdx) continue;
+      const altLine = turf.lineString(altRoutes[i].coords);
+      const snapAlt = turf.nearestPointOnLine(altLine, turf.point(tapPt), { units: 'kilometers' });
+      if ((snapAlt.properties.dist ?? 999) <= 0.12) {
+        routeHistory = [];
+        applySelectedRoute(i, false);
+        showPreviewToast(`✓ ${altRoutes[i].label} चुन लिया गया!`);
+        return;
+      }
+    }
+
+    // Otherwise query OSRM connecting Start -> Tapped External Road -> Destination
+    const profile = state.mode === 'bike' ? 'bike' : 'driving';
+    const url = `https://router.project-osrm.org/route/v1/${profile}/${startPt[0]},${startPt[1]};${tapPt[0]},${tapPt[1]};${endPt[0]},${endPt[1]}?overview=full&geometries=geojson`;
+
+    els.distPill.textContent = 'Checking road...';
+
+    try {
+      const res = await fetch(url);
+      const data = await res.json();
+
+      if (data.routes && data.routes.length > 0) {
+        const newRoute = data.routes[0];
+        const newCoords = newRoute.geometry.coordinates;
+        const newDistKm = newRoute.distance / 1000;
+        const newLine = turf.lineString(newCoords);
+
+        // Verify tapped road actually exists in OSRM map data (within 150m of user's tap)
+        const snapCheck = turf.nearestPointOnLine(newLine, turf.point(tapPt), { units: 'kilometers' });
+        const distFromTapKm = snapCheck.properties.dist ?? 999;
+
+        // Also guard against massive "jalebi" detours (> 2.2x original route length)
+        const baseDistKm = chosen ? chosen.distanceKm : newDistKm;
+        if (distFromTapKm > 0.15 || newDistKm > baseDistKm * 2.2) {
+          els.distPill.textContent = `कुल दूरी: ${Math.round(baseDistKm)} km`;
+          showPreviewToast('⚠️ इस गली का डेटा मैप में नहीं है — ✏️ Draw Bypass से जोड़ें');
+          return;
+        }
+
+        if (chosen) routeHistory.push(chosen.coords.slice());
+        altRoutes[activeRouteIdx] = {
+          coords: newCoords,
+          distanceKm: newDistKm,
+          label: 'Selected External Road'
+        };
+        applySelectedRoute(activeRouteIdx, false);
+        showPreviewToast('✓ बाहरी सड़क से पूरा रास्ता जुड़ गया!');
+        return;
+      }
+    } catch (err) {
+      console.warn('Tap road error:', err);
+    }
+
+    if (chosen) els.distPill.textContent = `कुल दूरी: ${Math.round(chosen.distanceKm)} km`;
+    showPreviewToast('⚠️ इस सड़क पर ऑटो-रूट नहीं मिला — ✏️ Draw Bypass से जोड़ें');
+  }
+
+  // =========================================================================
+  // 2. HYBRID DRAW BYPASS: 150m ROAD-SNAP + JITTER SIMPLIFY + BEZIER SMOOTHING
+  // =========================================================================
   function attachFreehandDrawEvents() {
     if (!previewMap) return;
     const canvas = previewMap.getCanvas();
@@ -234,28 +313,29 @@
       if (!isDrawingStroke) return;
       const nextPt = getLngLatFromClient(clientX, clientY);
       const lastPt = currentStrokeCoords[currentStrokeCoords.length - 1];
-      // Sample smooth points every ~5 meters so curve is clean without jitter
       if (Math.hypot(nextPt[0] - lastPt[0], nextPt[1] - lastPt[1]) > 0.00004) {
         currentStrokeCoords.push(nextPt);
         updateLiveStrokeLayer();
       }
     }
 
-    function endStroke() {
+    async function endStroke() {
       if (!isDrawingStroke) return;
       isDrawingStroke = false;
       clearLiveStrokeLayer();
 
       if (currentStrokeCoords.length >= 2) {
-        spliceWireBypassIntoActiveRoute(currentStrokeCoords);
+        const rawStroke = currentStrokeCoords.slice();
+        currentStrokeCoords = [];
+        await processAndSpliceSmartBypass(rawStroke);
+      } else {
+        currentStrokeCoords = [];
       }
-      currentStrokeCoords = [];
     }
 
-    // Desktop Mouse
     canvas.addEventListener('mousedown', (e) => {
       if (clickMode !== 'route' || routeSubMode !== 'draw') return;
-      if (e.ctrlKey || e.button !== 0) return; // Ctrl+drag pans map
+      if (e.ctrlKey || e.button !== 0) return;
       e.preventDefault();
       startStroke(e.clientX, e.clientY);
     });
@@ -268,12 +348,11 @@
       if (isDrawingStroke) endStroke();
     });
 
-    // Mobile / Tablet Touch
     canvas.addEventListener(
       'touchstart',
       (e) => {
         if (clickMode !== 'route' || routeSubMode !== 'draw') return;
-        if (e.touches.length !== 1) return; // 2-finger pinch zoom still works!
+        if (e.touches.length !== 1) return;
         e.preventDefault();
         const t = e.touches[0];
         startStroke(t.clientX, t.clientY);
@@ -300,8 +379,7 @@
   function updateLiveStrokeLayer() {
     if (!previewMap) return;
     const src = previewMap.getSource('preview-live-stroke');
-    if (!src) return;
-    if (currentStrokeCoords.length >= 2) {
+    if (src && currentStrokeCoords.length >= 2) {
       src.setData(turf.lineString(currentStrokeCoords));
     }
   }
@@ -314,24 +392,109 @@
     }
   }
 
-  // Short-Circuit Wire Splice: connects drawn bypass smoothly into the main route!
-  function spliceWireBypassIntoActiveRoute(strokeCoords) {
+  // Smooth hand-drawn jitter using Douglas-Peucker simplification + Bezier spline
+  function smoothHandStroke(coords) {
+    if (!coords || coords.length < 3) return coords;
+    try {
+      const rawLine = turf.lineString(coords);
+      // Remove tiny hand-shake trembles (~12 meters tolerance)
+      const simplified = turf.simplify(rawLine, { tolerance: 0.00011, highQuality: true });
+      const simpCoords = simplified.geometry.coordinates;
+
+      if (simpCoords.length >= 3) {
+        const curved = turf.bezierSpline(simplified, { resolution: 6000, sharpness: 0.35 });
+        return curved.geometry.coordinates;
+      }
+      return simpCoords;
+    } catch {
+      return coords;
+    }
+  }
+
+  // Align drawn points to real OSRM road wherever road exists within 150m,
+  // and keep smooth hand-drawn curve ONLY for missing village road gaps!
+  async function alignStrokeWith150mRoads(orderedStroke) {
+    if (!state || state.mode === 'flight' || orderedStroke.length < 2) {
+      return smoothHandStroke(orderedStroke);
+    }
+
+    const smoothed = smoothHandStroke(orderedStroke);
+
+    // Sample up to 6 control waypoints along the drawn stroke to check OSRM road alignment
+    const step = Math.max(1, Math.floor((smoothed.length - 1) / 5));
+    const samplePts = [];
+    for (let i = 0; i < smoothed.length; i += step) {
+      samplePts.push(smoothed[i]);
+    }
+    const lastPt = smoothed[smoothed.length - 1];
+    if (
+      samplePts[samplePts.length - 1][0] !== lastPt[0] ||
+      samplePts[samplePts.length - 1][1] !== lastPt[1]
+    ) {
+      samplePts.push(lastPt);
+    }
+
+    if (samplePts.length < 2) return smoothed;
+
+    try {
+      const profile = state.mode === 'bike' ? 'bike' : 'driving';
+      const coordParam = samplePts.map((p) => `${p[0]},${p[1]}`).join(';');
+      const url = `https://router.project-osrm.org/route/v1/${profile}/${coordParam}?overview=full&geometries=geojson`;
+
+      const res = await fetch(url);
+      const data = await res.json();
+
+      if (data.routes && data.routes.length > 0) {
+        const osrmCoords = data.routes[0].geometry.coordinates;
+        const osrmLine = turf.lineString(osrmCoords);
+        const osrmLen = turf.length(osrmLine, { units: 'kilometers' });
+        const handLen = turf.length(turf.lineString(smoothed), { units: 'kilometers' });
+
+        // Only accept OSRM road alignment if it doesn't make a detour (>1.45x hand length)
+        if (osrmLen <= handLen * 1.45) {
+          // Hybrid check: for each smoothed point, snap to OSRM road if within 150m,
+          // otherwise preserve the smooth hand-drawn curve over the missing road gap!
+          const hybridCoords = [];
+          for (let i = 0; i < smoothed.length; i++) {
+            const pt = turf.point(smoothed[i]);
+            const snapped = turf.nearestPointOnLine(osrmLine, pt, { units: 'kilometers' });
+            const distKm = snapped.properties.dist ?? 999;
+
+            if (distKm <= 0.15) {
+              hybridCoords.push(snapped.geometry.coordinates);
+            } else {
+              hybridCoords.push(smoothed[i]);
+            }
+          }
+          return smoothHandStroke(hybridCoords);
+        }
+      }
+    } catch {
+      // Fallback to pure smoothed hand stroke
+    }
+
+    return smoothed;
+  }
+
+  async function processAndSpliceSmartBypass(strokeCoords) {
     const chosen = altRoutes[activeRouteIdx];
     if (!chosen || chosen.coords.length < 2) return;
 
     const baseLine = turf.lineString(chosen.coords);
     const totalLen = turf.length(baseLine, { units: 'kilometers' });
 
-    const startDrawPt = turf.point(strokeCoords[0]);
-    const endDrawPt = turf.point(strokeCoords[strokeCoords.length - 1]);
-
-    const snapA = turf.nearestPointOnLine(baseLine, startDrawPt, { units: 'kilometers' });
-    const snapB = turf.nearestPointOnLine(baseLine, endDrawPt, { units: 'kilometers' });
+    const snapA = turf.nearestPointOnLine(baseLine, turf.point(strokeCoords[0]), {
+      units: 'kilometers'
+    });
+    const snapB = turf.nearestPointOnLine(
+      baseLine,
+      turf.point(strokeCoords[strokeCoords.length - 1]),
+      { units: 'kilometers' }
+    );
 
     const distA = snapA.properties.location || 0;
     const distB = snapB.properties.location || 0;
 
-    // Ensure bypass flows forward along the route direction
     let entryDist = distA;
     let exitDist = distB;
     let orderedStroke = strokeCoords.slice();
@@ -342,7 +505,23 @@
       orderedStroke.reverse();
     }
 
-    // Save current route to Undo stack before modifying
+    // Anchor start & end of drawn bypass cleanly onto the main road splice points
+    const entryCoord =
+      entryDist > 0.01
+        ? turf.along(baseLine, entryDist, { units: 'kilometers' }).geometry.coordinates
+        : chosen.coords[0];
+    const exitCoord =
+      exitDist < totalLen - 0.01
+        ? turf.along(baseLine, exitDist, { units: 'kilometers' }).geometry.coordinates
+        : chosen.coords[chosen.coords.length - 1];
+
+    orderedStroke[0] = entryCoord;
+    orderedStroke[orderedStroke.length - 1] = exitCoord;
+
+    els.distPill.textContent = 'Aligning path...';
+    const alignedBypass = await alignStrokeWith150mRoads(orderedStroke);
+
+    // Save current route to Undo stack
     routeHistory.push(chosen.coords.slice());
 
     const beforeCoords =
@@ -355,19 +534,22 @@
         ? turf.lineSliceAlong(baseLine, exitDist, totalLen, { units: 'kilometers' }).geometry.coordinates
         : [chosen.coords[chosen.coords.length - 1]];
 
-    const mergedCoords = [...beforeCoords, ...orderedStroke, ...afterCoords];
+    const mergedCoords = [...beforeCoords, ...alignedBypass, ...afterCoords];
     const mergedLine = turf.lineString(mergedCoords);
     const newDistKm = turf.length(mergedLine, { units: 'kilometers' });
 
     altRoutes[activeRouteIdx] = {
       coords: mergedCoords,
       distanceKm: newDistKm,
-      label: 'Custom Bypass Route'
+      label: 'Smart Bypass Route'
     };
 
     applySelectedRoute(activeRouteIdx, false);
   }
 
+  // =========================================================================
+  // 3. INITIAL AUTO-ROUTES + OFF-ROUTE STOP PRUNING
+  // =========================================================================
   async function fetchAndRenderAutoRoutes(fitCamera = false) {
     if (!state) return;
 
@@ -413,7 +595,6 @@
     applySelectedRoute(0, fitCamera);
   }
 
-  // Automatically remove stops that no longer lie on the updated route (> 150m away)
   function pruneAndSyncStopsWithRoute(coords) {
     if (!state || !Array.isArray(state.stops) || state.stops.length === 0 || coords.length < 2) {
       return;
@@ -514,8 +695,12 @@
 
   function handleMapClick(e) {
     if (!state || state.mode === 'flight') return;
+    const clickedLngLat = { lng: e.lngLat.lng, lat: e.lngLat.lat };
+
     if (clickMode === 'stop') {
-      openQuickStopPopover({ lng: e.lngLat.lng, lat: e.lngLat.lat });
+      openQuickStopPopover(clickedLngLat);
+    } else if (clickMode === 'route' && routeSubMode === 'tap') {
+      handleTapRoad(clickedLngLat);
     }
   }
 
@@ -657,7 +842,6 @@
       btn.classList.toggle('active', btn.dataset.submode === routeSubMode);
     });
 
-    // Show the 2 child buttons ("Move Map" / "Draw Bypass") only when "Select / Draw Route" is active
     if (els.subModeKids) {
       els.subModeKids.classList.toggle('hidden', clickMode !== 'route');
     }
@@ -667,12 +851,15 @@
     if (clickMode === 'stop') {
       els.helperBanner.innerHTML =
         '📍 <b>Add Stop on Road</b>: रास्ते पर किसी भी बाज़ार या चौराहे पर क्लिक करें — दूरी अपने आप जुड़ जाएगी';
+    } else if (routeSubMode === 'tap') {
+      els.helperBanner.innerHTML =
+        '🛣️ <b>Tap Road</b>: किसी भी बाहरी या वैकल्पिक सड़क पर टच/क्लिक करें — Start से End तक पूरा रास्ता अपने आप जुड़ जाएगा';
     } else if (routeSubMode === 'draw') {
       els.helperBanner.innerHTML =
-        '✏️ <b>Draw Bypass</b>: नीली लाइन के एक बिंदु से उंगली/माउस दबाकर सड़क के ऊपर से आगे नीली लाइन पर जोड़ दें (Ctrl से मैप खिसकाएं)';
+        '✏️ <b>Draw Bypass</b>: नीली लाइन के एक बिंदु से खींचकर आगे जोड़ें — 150m तक की सड़क से खुद अलाइन होकर स्मूद हो जाएगा';
     } else {
       els.helperBanner.innerHTML =
-        '✋ <b>Move Map</b>: मैप खिसकाकर व ज़ूम करके जगह सेट करें, फिर <b>✏️ Draw Bypass</b> दबाकर रास्ता मोड़ें';
+        '✋ <b>Move Map</b>: मैप खिसकाकर जगह सेट करें, फिर <b>🛣️ Tap Road</b> या <b>✏️ Draw Bypass</b> से रास्ता मोड़ें';
     }
   }
 
@@ -700,7 +887,7 @@
     altRoutes[activeRouteIdx] = {
       coords: prevCoords,
       distanceKm: turf.length(prevLine, { units: 'kilometers' }),
-      label: routeHistory.length > 0 ? 'Custom Bypass Route' : `Route ${activeRouteIdx + 1}`
+      label: routeHistory.length > 0 ? 'Smart Bypass Route' : `Route ${activeRouteIdx + 1}`
     };
     applySelectedRoute(activeRouteIdx, false);
   });
