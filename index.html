@@ -3,738 +3,432 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jaunpur Ki Life — Pro Studio</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css" />
+  <title>MapStudio Pro — 3D Route & Travel Video Generator</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=Noto+Sans+Devanagari:wght@500;700;800;900&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20,500,1,0&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <!-- ZERO-FLASH BOOT LOADER (Shown until /api/auth resolves) -->
-  <div id="boot-loader" class="boot-loader">
-    <div class="boot-spinner"></div>
-    <div class="boot-txt">Loading MapStudio...</div>
-  </div>
-
-  <!-- EMAIL / PASSWORD AUTH GATE -->
-  <section id="auth-gate" class="fullscreen-gate hidden">
-    <div class="gate-card">
-      <div class="gate-logo">🟠</div>
-      <h1>MapStudio <span class="pro">PRO v2</span></h1>
-      <p id="auth-subtitle">Sign in with your approved creator account or request access.</p>
-      <div class="auth-tabs">
-        <button id="tab-auth-login" type="button" class="auth-tab active">Sign In</button>
-        <button id="tab-auth-register" type="button" class="auth-tab">Request Access</button>
-      </div>
-      <form id="auth-form">
-        <input id="auth-fullname" type="text" placeholder="Full Name..." class="hidden" autocomplete="name" />
-        <input id="auth-email" type="email" placeholder="Email Address..." required autofocus autocomplete="email" />
-        <input id="auth-password" type="password" placeholder="Password..." required autocomplete="current-password" />
-        <button id="auth-submit" type="submit" class="btn-primary">Sign In →</button>
-      </form>
-      <div id="auth-err" class="auth-err hidden"></div>
-      <div id="auth-ok" class="auth-ok hidden"></div>
-    </div>
-  </section>
-
-  <!-- HOMEPAGE: MY JOURNEYS DASHBOARD (SUPABASE AUTO-SAVE) -->
-  <section id="home-view" class="home-shell hidden">
-    <header class="topbar">
-      <div class="topbar-left" style="gap:8px;">
-        <button id="btn-home-menu" type="button" class="btn-menu-sq" title="Open Menu"><span class="ms-ico">menu</span></button>
-        <span id="lbl-home-badge" class="ch-active-badge">🟠 Jaunpur Ki Life — Pro Studio</span>
-        <select id="sel-home-channel" class="hidden" title="Switch Channel">
-          <option value="jaunpur">🟠 Jaunpur Ki Life</option>
-          <option value="up">🔵 UP Ki Life</option>
-          <option value="bharat">🟢 Bharat Ki Life</option>
-          <option value="routemath">🟣 Route Math</option>
-        </select>
-      </div>
-      <div class="topbar-right">
-        <button id="btn-home-admin-users" type="button" class="btn-ghost hidden" title="Manage Users & Approvals"><span class="ms-ico">manage_accounts</span> Users</button>
-        <span id="lbl-home-cloud" class="cloud-pill">☁️ Supabase Ready</span>
-        <button id="btn-home-logout" type="button" class="btn-ghost hidden"><span class="ms-ico">logout</span> Logout</button>
-      </div>
-    </header>
-    <div class="home-body">
-      <div class="home-hero">
+  <!-- STEP 1: SETUP SCREEN -->
+  <main id="setup-screen" class="setup-wrapper">
+    <div class="setup-card">
+      <header class="setup-header">
         <div>
-          <h2 style="margin:0;font-size:20px;color:#f8fafc;">🗺️ My Saved Journeys</h2>
-          <p style="margin:4px 0 0;font-size:12px;color:#94a3b8;">Har step automatically Supabase me JSON format me save hota rahega — kabhi bhi open karke turant export karein.</p>
+          <span class="badge-pill">3D Route Studio • 60FPS MP4</span>
+          <h1>MapStudio Video Creator</h1>
+          <p>Google Maps लिंक, Plus Code या Map Picker से लोकेशन चुनें, रास्ता कन्फर्म करें और HD MP4 बनाएं</p>
         </div>
-        <button id="btn-new-journey" type="button" class="btn-primary" style="width:auto;padding:10px 18px;font-size:13px;">➕ Create New Journey</button>
-      </div>
-      <div class="journeys-toolbar">
-        <input id="inp-home-search" type="text" placeholder="🔍 Search journeys or routes..." style="flex:1;min-width:160px;padding:6px 10px;font-size:12px;" />
-        <select id="sel-home-sort" style="width:auto;padding:6px 10px;font-size:12px;" title="Sort Journeys">
-          <option value="latest">Sort: Latest Updated</option>
-          <option value="oldest">Sort: Oldest Updated</option>
-          <option value="priority">Sort: High Priority First</option>
-        </select>
-        <select id="sel-home-priority" style="width:auto;padding:6px 10px;font-size:12px;" title="Filter Priority">
-          <option value="all">Priority: All</option>
-          <option value="high">High</option>
-          <option value="normal">Normal</option>
-          <option value="low">Low</option>
-        </select>
-        <button id="btn-home-refresh" type="button" class="btn-secondary" style="width:auto;padding:6px 10px;font-size:12px;" title="Refresh from Supabase">↻ Refresh</button>
-        <button id="btn-home-bulk-del" type="button" class="btn-xs btn-danger hidden" style="padding:6px 12px;font-size:12px;">🗑 Delete Selected (0)</button>
-      </div>
-      <div id="home-journeys-grid" class="journeys-table-wrap"></div>
-    </div>
-  </section>
+        <button type="button" id="btn-reset-all" class="btn-ghost-sm" title="Reset settings">Reset</button>
+      </header>
 
-  <!-- MAIN 3-COLUMN PRO FUSION STUDIO v4 -->
-  <section id="studio-view" class="studio-shell mob-mode-edit hidden">
-    <header class="topbar">
-      <div class="topbar-left" style="gap:8px;">
-        <button id="btn-studio-menu" type="button" class="btn-menu-sq" title="Open Menu"><span class="ms-ico">menu</span></button>
-        <button id="btn-go-home" type="button" class="btn-menu-sq" title="My Journeys (Home)"><span class="ms-ico">home</span></button>
-        <select id="sel-studio-channel" class="hidden" title="Switch Channel">
-          <option value="jaunpur">🟠 Jaunpur Ki Life</option>
-          <option value="up">🔵 UP Ki Life</option>
-          <option value="bharat">🟢 Bharat Ki Life</option>
-          <option value="routemath">🟣 Route Math</option>
-        </select>
-        <input id="inp-journey-title" type="text" value="Shahi Pul → Mungra" placeholder="Journey Name..." style="width:185px;padding:4px 8px;font-size:12px;font-weight:700;" />
-        <span id="lbl-autosave" class="autosave-pill">☁️ Saved</span>
+      <!-- Route Locations -->
+      <section class="form-grid">
+        <div class="field-box">
+          <div class="field-label-row">
+            <label for="start-query">1. Starting Location</label>
+            <button type="button" id="btn-pick-start" class="btn-pick-pin" title="Pick exact pin on map">📍 Pick on Map</button>
+          </div>
+          <input type="text" id="start-query" placeholder="Google Maps लिंक, Plus Code या शहर/गाँव का नाम..." autocomplete="off" />
+          <input type="text" id="start-label" class="label-input" placeholder="वीडियो में दिखने वाला नाम — जैसे: मिठेपार" />
+          <small id="start-coords-status" class="coords-hint">Location not set</small>
+        </div>
+
+        <div class="field-box">
+          <div class="field-label-row">
+            <label for="end-query">2. Destination Location</label>
+            <div style="display:flex; gap:5px; align-items:center;">
+              <label class="btn-pick-pin" style="cursor:pointer; margin:0;" title="Upload photo inside Destination map pin">
+                🖼️ Pin Photo
+                <input type="file" id="end-pin-photo-input" accept="image/*" class="hidden" />
+              </label>
+              <button type="button" id="btn-clear-pin-photo" class="btn-ghost-sm hidden" style="padding:3px 7px; font-size:10px;" title="Remove Pin Photo">✕</button>
+              <button type="button" id="btn-pick-end" class="btn-pick-pin" title="Pick exact pin on map">📍 Pick</button>
+            </div>
+          </div>
+          <input type="text" id="end-query" value="Jaunpur, Uttar Pradesh" placeholder="Google Maps लिंक, Plus Code या गंतव्य नाम..." autocomplete="off" />
+          <input type="text" id="end-label" class="label-input" value="जौनपुर" placeholder="वीडियो में दिखने वाला नाम — जैसे: जौनपुर" />
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <small id="end-coords-status" class="coords-hint">25.7464, 82.6837</small>
+            <small id="end-photo-status" class="coords-hint" style="color:#4ade80;"></small>
+          </div>
+        </div>
+      </section>
+
+      <!-- Distance Action Bar -->
+      <div class="distance-bar">
+        <button type="button" id="btn-calc-distance" class="btn-secondary">
+          📏 Calculate Distance
+        </button>
+        <div id="distance-result" class="distance-badge">कुल दूरी: -- km</div>
       </div>
-      <div class="topbar-right">
-        <span id="lbl-cloud-status" class="cloud-pill">💾 Local Mode</span>
-        <button id="btn-studio-admin-users" type="button" class="btn-ghost hidden" title="Manage Users & Approvals"><span class="ms-ico">manage_accounts</span> Users</button>
-        <button id="btn-logout" type="button" class="btn-ghost hidden"><span class="ms-ico">logout</span> Logout</button>
+
+      <!-- Transport, Aspect Ratio & Theme -->
+      <section class="controls-grid three-mixed">
+        <div class="control-group">
+          <label>Transport Mode</label>
+          <div class="segmented-group" id="mode-selector">
+            <button type="button" data-mode="car" class="seg-btn active">🚗 Car</button>
+            <button type="button" data-mode="bus" class="seg-btn">🚌 Bus</button>
+            <button type="button" data-mode="train" class="seg-btn">🚆 Train</button>
+            <button type="button" data-mode="bike" class="seg-btn">🏍️ Bike</button>
+            <button type="button" data-mode="flight" class="seg-btn">✈️ Flight</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label>Video Format</label>
+          <div class="segmented-group" id="ratio-selector">
+            <button type="button" data-ratio="9:16" class="seg-btn active">9:16</button>
+            <button type="button" data-ratio="16:9" class="seg-btn">16:9</button>
+            <button type="button" data-ratio="1:1" class="seg-btn">1:1</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label>Map Theme</label>
+          <div class="segmented-group" id="theme-selector">
+            <button type="button" data-theme="day" class="seg-btn active">☀️ Day</button>
+            <button type="button" data-theme="night" class="seg-btn">🌙 Night</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Intermediate Stops Manager -->
+      <section id="stops-section" class="stops-section">
+        <div class="section-row">
+          <div>
+            <h3>रास्ते के स्टॉप्स (Map Click / AI / Paste)</h3>
+            <p class="sub-hint" id="stops-mode-hint">अगले स्टेप में आप सीधे सैटलाइट मैप पर सड़क पर क्लिक करके भी स्टॉप जोड़ सकेंगे</p>
+          </div>
+          <div class="stops-actions">
+            <div class="ai-stop-box">
+              <select id="ai-max-stops" title="Exact AI Stops">
+                <option value="3">3 Stops</option>
+                <option value="5" selected>5 Stops</option>
+                <option value="7">7 Stops</option>
+                <option value="10">10 Stops</option>
+              </select>
+              <button type="button" id="btn-ai-stops" class="btn-ai-sm">✨ AI Generate</button>
+            </div>
+            <button type="button" id="btn-paste-stops" class="btn-paste-sm" title="Copy a table of Stop Name & Distance (km) and click here">
+              📋 Paste
+            </button>
+            <button type="button" id="btn-add-stop" class="btn-outline-sm">+ Add</button>
+          </div>
+        </div>
+
+        <!-- Stop Behavior -->
+        <div class="stop-behavior-bar">
+          <span class="behavior-title">At Each Stop:</span>
+          <div class="segmented-group compact-seg" id="stop-behavior-selector">
+            <button type="button" data-behavior="slow" class="seg-btn active">🐢 Slow Crawl</button>
+            <button type="button" data-behavior="halt" class="seg-btn">🛑 Brief Halt</button>
+          </div>
+          <div id="halt-seconds-wrap" class="halt-sec-box hidden">
+            <label for="halt-seconds">Stop Time:</label>
+            <input type="number" id="halt-seconds" min="0.5" max="5" step="0.5" value="1.5" />
+            <span>sec</span>
+          </div>
+        </div>
+
+        <div id="stops-container" class="stops-list"></div>
+      </section>
+
+      <!-- Speed, Camera & Turn Physics Controls -->
+      <section class="controls-grid three-col">
+        <div class="control-group">
+          <label for="setup-speed">Max Speed: <strong id="setup-speed-val">60 km/h</strong></label>
+          <input type="range" id="setup-speed" min="5" max="180" step="5" value="60" />
+        </div>
+
+        <div class="control-group">
+          <label for="setup-zoom">Base Zoom: <strong id="setup-zoom-val">14.0x</strong></label>
+          <input type="range" id="setup-zoom" min="9" max="18" step="0.5" value="14" />
+        </div>
+
+        <div class="control-group">
+          <label for="setup-tilt">3D Tilt: <strong id="setup-tilt-val">48°</strong></label>
+          <input type="range" id="setup-tilt" min="0" max="65" step="5" value="48" />
+        </div>
+      </section>
+
+      <!-- Turn Dynamics Controls -->
+      <section class="controls-grid" style="margin-top:-4px;">
+        <div class="control-group">
+          <label for="setup-turn-zoom">Turn Zoom Pulse: <strong id="setup-turn-zoom-val">40%</strong></label>
+          <input type="range" id="setup-turn-zoom" min="0" max="100" step="10" value="40" />
+        </div>
+
+        <div class="control-group">
+          <label for="setup-turn-slow">Corner Braking Slowdown: <strong id="setup-turn-slow-val">55%</strong></label>
+          <input type="range" id="setup-turn-slow" min="0" max="100" step="10" value="55" />
+        </div>
+      </section>
+
+      <!-- Bottom-Left Export Watermark Settings -->
+      <section class="controls-grid" style="margin-top:-2px; padding:10px 12px; background:rgba(255,255,255,0.02); border:1px solid var(--border-subtle); border-radius:12px;">
+        <div class="control-group">
+          <label>Export Watermark (Bottom-Left)</label>
+          <div class="segmented-group compact-seg" id="watermark-mode-selector">
+            <button type="button" data-wmmode="off" class="seg-btn active">🚫 Off</button>
+            <button type="button" data-wmmode="date" class="seg-btn">📅 Date Only</button>
+            <button type="button" data-wmmode="datetime" class="seg-btn">🕒 Date + Time</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label for="setup-wm-text">Custom Watermark Text (Optional)</label>
+          <input type="text" id="setup-wm-text" placeholder="जैसे: @jaunpurkilife या MapStudio..." autocomplete="off" />
+        </div>
+      </section>
+
+      <!-- Toggles & Colors -->
+      <section class="bottom-options" style="margin-top:12px;">
+        <div class="toggles-row">
+          <label class="checkbox-pill">
+            <input type="checkbox" id="toggle-earth-in" checked />
+            <span>🌍 Start: Earth Zoom-In</span>
+          </label>
+          <label class="checkbox-pill">
+            <input type="checkbox" id="toggle-earth-out" />
+            <span>🛰️ End: Earth Zoom-Out</span>
+          </label>
+        </div>
+
+        <div class="colors-row">
+          <label class="color-picker-pill">
+            <span>Covered</span>
+            <input type="color" id="setup-path-color" value="#22c55e" />
+          </label>
+          <label class="color-picker-pill">
+            <span>Road</span>
+            <input type="color" id="setup-border-color" value="#1e293b" />
+          </label>
+        </div>
+      </section>
+
+      <button type="button" id="btn-launch-studio" class="btn-primary-lg">
+        Preview Route & Mark Stops →
+      </button>
+    </div>
+  </main>
+
+  <!-- STEP 2: INTERACTIVE ROUTE & STOPS PREVIEW SCREEN -->
+  <section id="route-preview-screen" class="preview-wrapper hidden">
+    <header class="preview-topbar">
+      <button type="button" id="btn-preview-back" class="btn-glass">← Back to Setup</button>
+      <div class="preview-heading-box">
+        <span class="badge-pill">Step 2 • Confirm Route & Stops</span>
+        <h2 id="preview-route-title">मछलीशहर → जौनपुर</h2>
       </div>
+      <button type="button" id="btn-confirm-route-go" class="btn-export">
+        ✓ Confirm Route & Generate Video →
+      </button>
     </header>
 
-    <nav class="wizard-bar" aria-label="Studio Steps">
-      <button type="button" class="wiz-pill active" data-wiz="0"><span class="wiz-chk">✓</span><span class="ms-ico">route</span> 1. Route</button>
-      <span class="wiz-arrow">›</span>
-      <button type="button" class="wiz-pill" data-wiz="1"><span class="wiz-chk">✓</span><span class="ms-ico">flag</span> 2. Stops</button>
-      <span class="wiz-arrow">›</span>
-      <button type="button" class="wiz-pill" data-wiz="2"><span class="wiz-chk">✓</span><span class="ms-ico">storefront</span> 3. Promo</button>
-      <span class="wiz-arrow">›</span>
-      <button type="button" class="wiz-pill" data-wiz="3"><span class="wiz-chk">✓</span><span class="ms-ico">auto_awesome</span> 4. Hook &amp; Outro</button>
-      <span class="wiz-arrow">›</span>
-      <button type="button" class="wiz-pill" data-wiz="4"><span class="wiz-chk">✓</span><span class="ms-ico">videocam</span> 5. 3D &amp; Clock</button>
-    </nav>
-    <div class="studio-body-2col">
-      <!-- LEFT SIDEBAR: DEDICATED ROUTE TAB + DEDICATED STOPS TAB -->
-      <aside class="sidebar sidebar-left">
+    <div class="preview-toolbar">
+      <div class="toolbar-group">
+        <span class="toolbar-label">Mode:</span>
+        <div class="segmented-group compact-seg" id="preview-click-mode">
+          <button type="button" data-clickmode="route" class="seg-btn active">🛣️ Select / Draw Route</button>
+          <button type="button" data-clickmode="stop" class="seg-btn">📍 Add Stop on Road</button>
+        </div>
 
-        <div class="sidebar-scroll">
-          <!-- LEFT TAB 1: STAGE-BASED ACCORDION ROUTE BUILDER -->
-          <div id="lp-route" class="ltab-pane">
-            <div class="card card-gold" style="margin-bottom:8px;">
-              <div class="row-between" style="margin-bottom:4px;">
-                <label class="lbl">✨ AI Magic Trip Builder</label>
-                <button id="btn-ai-mic" type="button" class="btn-xs btn-accent-mini" title="Speak in Hindi / Hinglish"><span class="ms-ico">mic</span> Mic</button>
-              </div>
-              <textarea id="inp-ai-trip" rows="2" placeholder="e.g. Subah 6:30 Shahi Pul se Station car ₹50, walk, 20m wait, train Lucknow ₹250..." style="resize:none;font-size:11px;width:100%;font-family:inherit;"></textarea>
-              <button id="btn-ai-trip-go" type="button" class="btn-primary" style="margin-top:5px;padding:6px 10px;font-size:12px;">✨ Auto-Build Full Journey</button>
-            </div>
-            <!-- UNIFIED JOURNEY STAGES BOX (Stage 1 + Stage 2+) -->
-            <div class="card">
-              <div class="row-between" style="margin-bottom:6px;">
-                <label class="lbl">🔗 Journey Stages</label>
-                <button id="btn-add-leg" type="button" class="btn-xs">+ Add Stage</button>
-              </div>
-            <div id="stage1-group" class="stage-group mode-road">
-            <div id="stage1-acc-head" class="acc-head open" title="Click to Expand / Collapse Stage 1">
-              <span id="stage1-acc-title">▾ Stage 1: Start → End</span>
-              <span id="stage1-acc-meta" class="acc-meta">22s</span>
-            </div>
-            <div id="stage1-acc-body" class="acc-body">
+        <div class="segmented-group compact-seg" id="route-submode-kids" style="border-color: rgba(0,229,255,0.4);">
+          <button type="button" data-submode="move" class="seg-btn active">✋ Move Map</button>
+          <button type="button" data-submode="tap" class="seg-btn">🛣️ Tap Road</button>
+          <button type="button" data-submode="draw" class="seg-btn">✏️ Draw Bypass</button>
+        </div>
+      </div>
 
-            <!-- START LOCATION -->
-            <div class="card">
-              <div class="row-between">
-                <label class="lbl">🟢 Start Location</label>
-                <div class="row">
-                  <button id="btn-pick-start" type="button" class="btn-mini" title="Drag &amp; Pin on Map">📌 Map</button>
-                  <button id="btn-edit-start" type="button" class="btn-mini" title="Lat/Lng, Label &amp; Media">✏️ Edit</button>
-                </div>
-              </div>
-              <div class="search-wrap">
-                <input id="inp-start-search" type="text" placeholder="Search place or paste Lat, Lng..." autocomplete="off" />
-                <button id="btn-clear-start" type="button" class="btn-clear-x" title="Clear">✕</button>
-                <div id="dd-start" class="search-dd hidden"></div>
-              </div>
-              <div class="row-between" style="margin-top:6px;">
-                <span class="hint">🕐 Start Time</span>
-                <input id="inp-start-time" type="time" value="06:30" style="width:110px;padding:3px 6px;" />
-              </div>
-              <div id="panel-edit-start" class="edit-drawer hidden">
-                <input id="inp-start-label" type="text" placeholder="Video Display Name" />
-                <input id="inp-start-coords" type="text" placeholder="Google Lat, Lng (e.g. 25.74944, 82.68494)" />
-                <label class="btn-upload-inline">🖼️ Start Pin Image / Video <input id="inp-start-media" type="file" accept="image/*,video/*" class="hidden" /></label>
-                <label class="slider-lbl">Start Pin Size <strong id="val-start-pin-size">1.0x</strong><input id="inp-start-pin-size" type="range" min="0.6" max="2.2" step="0.1" value="1.0" /></label>
-                <label class="slider-lbl">🔍 Start Photo Zoom <strong id="val-start-pzoom">1.0x</strong><input id="inp-start-pzoom" type="range" min="1.0" max="3.0" step="0.1" value="1.0" /></label>
-              </div>
-            </div>
+      <div id="alt-routes-bar" class="alt-routes-bar"></div>
 
-            <!-- END LOCATION -->
-            <div class="card">
-              <div class="row-between">
-                <label class="lbl">🔴 End Location</label>
-                <div class="row">
-                  <button id="btn-pick-end" type="button" class="btn-mini" title="Drag &amp; Pin on Map">📌 Map</button>
-                  <button id="btn-edit-end" type="button" class="btn-mini" title="Lat/Lng, Label &amp; Media">✏️ Edit</button>
-                </div>
-              </div>
-              <div class="search-wrap">
-                <input id="inp-end-search" type="text" placeholder="Search place or paste Lat, Lng..." autocomplete="off" />
-                <button id="btn-clear-end" type="button" class="btn-clear-x" title="Clear">✕</button>
-                <div id="dd-end" class="search-dd hidden"></div>
-              </div>
-              <div id="panel-edit-end" class="edit-drawer hidden">
-                <input id="inp-end-label" type="text" placeholder="Video Display Name" />
-                <input id="inp-end-coords" type="text" placeholder="Google Lat, Lng (e.g. 25.66260, 82.19550)" />
-                <label class="btn-upload-inline">🖼️ End Pin Image / Video <input id="inp-end-media" type="file" accept="image/*,video/*" class="hidden" /></label>
-                <input id="inp-end-bigtext" type="text" placeholder="Or Big Text inside Pin (optional)" />
-                <label class="slider-lbl">End Pin Size <strong id="val-end-pin-size">1.2x</strong><input id="inp-end-pin-size" type="range" min="0.6" max="2.2" step="0.1" value="1.2" /></label>
-                <label class="slider-lbl">🔍 End Photo Zoom <strong id="val-end-pzoom">1.0x</strong><input id="inp-end-pzoom" type="range" min="1.0" max="3.0" step="0.1" value="1.0" /></label>
-              </div>
-            </div>
+      <div class="toolbar-actions">
+        <button type="button" id="btn-undo-via" class="btn-ghost-sm" title="Undo last route edit">↶ Undo</button>
+        <button type="button" id="btn-clear-via" class="btn-ghost-sm" title="Reset to original auto road">✕ Reset</button>
+        <span id="preview-dist-pill" class="distance-badge">कुल दूरी: -- km</span>
+      </div>
+    </div>
 
-            <!-- UNIFIED STAGE 1 = STAGE 2 LAYOUT (MODE, COST, TIME, SOUND, ZOOM/ROAD, GLB + ↻90°, APPLY) -->
-            <div class="row" style="margin-top:8px;gap:6px;">
-              <label style="flex:1;font-size:10px;color:#94a3b8;">Mode
-                <select id="sel-s1-mode" style="width:100%;margin-top:2px;">
-                  <option value="road">🚗 Car / Road</option>
-                  <option value="walk">🚶 Walk</option>
-                  <option value="train">🚆 Train</option>
-                  <option value="flight">✈️ Flight</option>
-                </select>
-              </label>
-              <label style="flex:1;font-size:10px;color:#94a3b8;">3D Model
-                <select id="sel-s1-variant" style="width:100%;margin-top:2px;">
-                  <option value="suv">🚙 3D SUV</option>
-                  <option value="sedan">🚗 3D Sedan</option>
-                  <option value="auto">🛺 3D Auto</option>
-                </select>
-              </label>
-              <label style="width:74px;font-size:10px;color:#94a3b8;">₹ Cost
-                <input id="inp-cost" type="number" min="0" placeholder="₹" style="width:100%;margin-top:2px;" />
-              </label>
-            </div>
-            <label id="train-coaches-wrap" class="slider-lbl hidden" style="margin-top:6px;">
-              🚆 Train Dabbe (Coaches): <strong id="val-train-coaches">5</strong>
-              <input id="inp-train-coaches" type="range" min="2" max="12" step="1" value="5" />
-            </label>
-            <label id="wrap-s1-flightcol" class="row-between hidden" style="margin-top:6px;padding:4px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
-              <span>✨ Flight Neon Color</span>
-              <input id="inp-s1-flightcol" type="color" value="#00f0ff" style="width:36px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
-            </label>
-            <div class="row" style="margin-top:6px;gap:6px;">
-              <label style="flex:1;font-size:10px;color:#94a3b8;">Real Time (m)
-                <input id="inp-time-label" type="number" min="1" step="1" placeholder="75" style="width:100%;margin-top:2px;" />
-              </label>
-              <label style="flex:1;font-size:10px;color:#94a3b8;">🔊 Sound
-                <select id="sel-s1-sound" style="width:100%;margin-top:2px;">
-                  <option value="auto">Auto</option>
-                  <option value="car">🚗 Car</option>
-                  <option value="train">🚆 Train</option>
-                  <option value="flight">✈️ Flight</option>
-                  <option value="mute">🔇 Mute</option>
-                </select>
-              </label>
-            </div>
-            <label class="slider-lbl" style="margin-top:6px;">⏱️ Duration (s) <strong id="val-trip-dur">22s</strong><input id="inp-trip-dur" type="range" min="5" max="300" step="1" value="22" /></label>
-            <div class="row" style="margin-top:4px;gap:8px;">
-              <label class="slider-lbl" style="flex:1;margin:0;">🔍 Map Zoom <strong id="val-s1-zoom">14.2</strong><input id="inp-s1-zoom" type="range" min="2.0" max="17.5" step="0.1" value="14.2" /></label>
-              <label class="slider-lbl" style="flex:1;margin:0;">🛣️ Road Width <strong id="val-s1-roadw">1.0x</strong><input id="inp-s1-roadw" type="range" min="0.6" max="1.8" step="0.05" value="1.0" /></label>
-            </div>
-            <div class="row" style="margin-top:6px;gap:6px;align-items:flex-end;">
-              <label style="flex:1;font-size:10px;color:#94a3b8;">🎥 Camera
-                <select id="sel-s1-cammode" style="width:100%;margin-top:2px;">
-                  <option value="smooth_follow">🎥 Follow (Drone)</option>
-                  <option value="steady_north">🧭 North-Up 3D</option>
-                </select>
-              </label>
-              <label class="row-between" style="flex:1;margin:0;padding:5px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;font-size:11px;">
-                <span>🏷️ Show Names</span>
-                <input id="chk-s1-labels" type="checkbox" />
-              </label>
-            </div>
-            <div class="row" style="margin-top:4px;gap:8px;">
-              <label class="slider-lbl" style="flex:1;margin:0;">🚗 Object Size <strong id="val-s1-vehsize">1.2x</strong><input id="inp-s1-vehsize" type="range" min="0.4" max="2.5" step="0.05" value="1.2" /></label>
-              <label class="slider-lbl" style="flex:1;margin:0;">🔤 Label Size <strong id="val-s1-labelsize">1.0x</strong><input id="inp-s1-labelsize" type="range" min="0.7" max="1.6" step="0.05" value="1.0" /></label>
-            </div>
-            <div class="row" style="margin-top:6px;gap:6px;align-items:center;">
-              <label class="btn-upload-inline" style="flex:1;margin:0;font-size:11px;">🧊 <span id="lbl-s1-glb">Custom 3D .GLB</span> <input id="inp-s1-glb" type="file" accept=".glb,.gltf" class="hidden" /></label>
-              <button id="btn-s1-glb-rot" type="button" class="btn-xs" title="Rotate 3D .GLB 90°">↻ 90°</button>
-              <button id="btn-s1-glb-clear" type="button" class="btn-xs btn-danger hidden" title="Remove Stage 1 .GLB">✕</button>
-            </div>
-            <button id="btn-apply-stage1" type="button" class="btn-primary" style="width:100%;margin-top:8px;padding:7px 10px;font-size:12px;">✓ Apply &amp; Update Route</button>
+    <div class="preview-workspace">
+      <div class="preview-map-wrap">
+        <div id="preview-map-container"></div>
+        <div id="preview-helper-banner" class="preview-helper-banner">
+          ✋ <b>Move Map</b>: मैप खिसकाकर जगह सेट करें, <b>🛣️ Tap Road</b> से बाहरी सड़क चुनें, या <b>✏️ Draw Bypass</b> से मिसिंग गली जोड़ें
+        </div>
 
-            </div>
-            </div>
-              <div id="legs-list" class="stops-list" style="margin-top:6px;"></div>
-            </div>
-
-            <!-- COMPACT TOTAL DISTANCE -->
-            <div class="card">
-              <div class="row-between" style="padding:6px 8px;background:#091120;border:1px solid #1e2d4a;border-radius:8px;">
-                <span class="hint">📏 Total Distance</span>
-                <strong id="val-route-dist" style="color:#38bdf8;font-size:12px;">-- km</strong>
-              </div>
-            </div>
-          </div>
-
-          <!-- LEFT TAB 2: DEDICATED STOPS & AI TAB -->
-          <div id="lp-stops" class="ltab-pane hidden">
-            <div class="card card-gold">
-              <div class="row-between">
-                <label class="lbl">✨ AI Auto Stops (By Stage)</label>
-              <select id="sel-stop-stage" style="margin:4px 0 6px;font-size:11px;">
-                <option value="0">Stage 1 (Start → End)</option>
-              </select>
-              </div>
-              <input id="inp-ai-stops-prompt" type="text" placeholder="Optional instruction (e.g. famous markets, temples)..." />
-              <button id="btn-ai-stops" type="button" class="btn-primary">✨ Generate Stops with AI</button>
-            </div>
-
-            <div class="card">
-              <div class="row-between">
-                <label class="lbl">🚩 Manual Stops</label>
-                <label class="row"><span class="hint">Show</span><input id="inp-stops-visible" type="checkbox" checked /></label>
-              </div>
-              <div class="row">
-                <button id="btn-add-stop" type="button" class="btn-secondary" style="flex:1;">🚩 + Pin Stop</button>
-              </div>
-              <div id="stops-list" class="stops-list"></div>
-            </div>
-          </div>
-
-          <!-- LEFT TAB 3: DEDICATED SPONSOR / 3D ROADSIDE SHOP PROMO TAB -->
-          <div id="lp-promo" class="ltab-pane hidden">
-            <div class="card card-gold">
-              <label class="lbl">🏪 3D Sponsor Shop &amp; Orbit Zoom</label>
-              <select id="sel-promo-stage" style="margin:4px 0 6px;font-size:11px;">
-                <option value="0">Stage 1 (Start → End)</option>
-              </select>
-              <button id="btn-add-shop" type="button" class="btn-promo" style="width:100%;">🏪 + Pin Sponsor on Stage</button>
-              <div id="shops-list" class="stops-list" style="margin-top:8px;"></div>
-            </div>
-          </div>
-
-          <!-- LEFT TAB 3: CUSTOM TIMELINE OVERLAYS (COUNTERS & TEXT — DRAGGABLE!) -->
-          <div id="lp-overlays" class="ltab-pane hidden">
-            <div class="card card-gold">
-              <label class="lbl">✨ Timeline Counters &amp; Custom Text</label>
-              <div class="row">
-                <button id="btn-add-ov-counter" type="button" class="btn-primary" style="flex:1;">+ Counter</button>
-                <button id="btn-add-ov-text" type="button" class="btn-secondary" style="flex:1;">+ Text</button>
-              </div>
-              <div id="overlays-list" class="stops-list" style="margin-top:8px;"></div>
-            </div>
-          </div>
-          <!-- STEP 4 SUB-TABS (Hook | Outro) -->
-          <div id="subnav-step4" class="subnav-bar hidden">
-            <button type="button" class="subnav-btn active" data-sub4="rp-hook"><span class="ms-ico">bolt</span> Opening Hook</button>
-            <button type="button" class="subnav-btn" data-sub4="rp-outro"><span class="ms-ico">celebration</span> Outro</button>
-          </div>
-          <!-- STEP 5 SUB-TABS (3D/Cam | Clock & Chips) -->
-          <div id="subnav-step5" class="subnav-bar hidden">
-            <button type="button" class="subnav-btn active" data-sub5="rp-vehicle"><span class="ms-ico">directions_car</span> 3D &amp; Cam</button>
-            <button type="button" class="subnav-btn" data-sub5="rp-clock"><span class="ms-ico">schedule</span> Clock &amp; Chips</button>
-          </div>
-          <div id="rp-hook" class="rtab-pane">
-            <div class="card card-gold">
-              <div class="row-between">
-                <label class="lbl">⚡ Opening Hook Animation</label>
-                <input id="inp-hook-on" type="checkbox" checked />
-              </div>
-              <select id="inp-hook-style">
-                <option value="cinematic_tilt" selected>🔥 3D Tilt + Neon + Mini Vehicle</option>
-                <option value="pulse_laser">⚡ Radar Pulse + Fast Laser</option>
-                <option value="neon_pan">🎥 Neon Track Pan</option>
-                <option value="fast_dive">🚀 Rocket Dive into Start</option>
-              </select>
-              <div class="row-between" style="margin:6px 0 4px">
-                <span class="hint">⚡ Neon Beam Color</span>
-                <input type="color" id="inp-neon-color" value="#00f0ff" style="width:32px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
-              </div>
-              <div class="row-between">
-                <span class="hint">🔍 Auto-Fit Start &amp; End Zoom</span>
-                <input id="inp-hook-autofit" type="checkbox" checked />
-              </div>
-              <label class="slider-lbl">Hook Zoom <strong id="val-hook-zoom">9.8</strong><input id="inp-hook-zoom" type="range" min="6.0" max="14.5" step="0.1" value="9.8" /></label>
-              <label class="slider-lbl">Hook Duration <strong id="val-hook-dur">2.6s</strong><input id="inp-hook-dur" type="range" min="1.8" max="7" step="0.2" value="2.6" /></label>
-            </div>
-
-            <div class="card">
-              <div class="row-between">
-                <label class="lbl">✨ Hook Title Styling</label>
-                <input id="inp-hook-title-on" type="checkbox" checked />
-              </div>
-              <textarea id="inp-hook-title" rows="2" placeholder="Line 1 (Enter for Line 2)..." style="resize:vertical;min-height:46px;font-family:inherit;"></textarea>
-              <select id="inp-hook-box-style">
-                <option value="clean_float">✨ Clean Floating (No Box — Premium)</option>
-                <option value="frosted_glass">🪟 Soft Frosted Glass</option>
-                <option value="minimal_pill">🎬 Minimal Dark Pill</option>
-              </select>
-              <div class="row-between" style="margin:6px 0 4px">
-                <span class="hint">🎨 Custom Title Color</span>
-                <div class="row" style="gap:6px;align-items:center">
-                  <input type="checkbox" id="chk-hook-custom-color" title="Use Solid Color" />
-                  <input type="color" id="inp-hook-color" value="#facc15" style="width:28px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
-                </div>
-              </div>
-              <select id="inp-hook-grad">
-                <option value="pure_white">Clean Crisp White</option>
-                <option value="blue_gold" selected>💎 Blue + Gold Luxury</option>
-                <option value="electric_blue">💙 Electric Bluish Glow</option>
-                <option value="royal_gold">✨ Royal Gold</option>
-                <option value="cyan_gold">Cyan + Gold</option>
-                <option value="sunset_fire">Sunset Fire</option>
-                <option value="emerald">Emerald</option>
-              </select>
-              <label class="slider-lbl">Title Font Size <strong id="val-hook-fontsize">24px</strong><input id="inp-hook-fontsize" type="range" min="16" max="34" step="1" value="24" /></label>
-              <label class="slider-lbl">Title Vertical Position <strong id="val-hook-ypos">7%</strong><input id="inp-hook-ypos" type="range" min="3" max="24" step="1" value="7" /></label>
-            </div>
-          </div>
-
-          <!-- RIGHT TAB 2: 3D .GLB + ZERO-JITTER CAMERA -->
-          <div id="rp-vehicle" class="rtab-pane hidden">
-            <div class="card">
-              <label class="lbl">🧊 3D Moving Object (.GLB / .PNG)</label>
-              <label class="btn-upload-inline">📂 Upload Custom 3D .GLB / .PNG <input id="inp-veh-glb" type="file" accept=".glb,.gltf,image/*" class="hidden" /></label>
-              <div id="lbl-veh-status" class="hint">Built-in Vehicle active (.glb auto-saves)</div>
-              <div class="row">
-                <button id="btn-glb-rot" type="button" class="btn-mini" style="flex:1;">↻ Rotate 90°</button>
-                <button id="btn-glb-clear" type="button" class="btn-mini btn-del">Reset</button>
-              </div>
-              <label class="slider-lbl">Object Size <strong id="val-veh-size">1.2x</strong><input id="inp-veh-size" type="range" min="0.6" max="2.6" step="0.1" value="1.2" /></label>
-              <label class="slider-lbl">3D Anim Speed <strong id="val-veh-anim">1.0x</strong><input id="inp-veh-anim" type="range" min="0.2" max="2.5" step="0.1" value="1.0" /></label>
-            </div>
-
-            <div class="card">
-              <label class="lbl">🎥 Smooth Driving Camera</label>
-              <select id="inp-cam-mode">
-                <option value="smooth_follow">🎥 Follow (Gimbal)</option>
-                <option value="steady_north">🧭 North-Up 3D (Cinema)</option>
-              </select>
-              <label class="slider-lbl">Drive Zoom <strong id="val-drive-zoom">13.8</strong><input id="inp-drive-zoom" type="range" min="1.0" max="18.0" step="0.1" value="13.8" /></label>
-              <label class="slider-lbl">3D Road Tilt <strong id="val-drive-tilt">50°</strong><input id="inp-drive-tilt" type="range" min="0" max="65" step="1" value="50" /></label>
-              <label class="slider-lbl">Car Screen Position <strong id="val-car-offset">62%</strong><input id="inp-car-offset" type="range" min="50" max="72" step="2" value="62" /></label>
-              <label class="row-between"><span class="hint">🐢 Slow Pickup + Turn Brake</span><input id="inp-physics-on" type="checkbox" checked /></label>
-              <label class="row-between"><span class="hint">🔍 Dynamic Turn Zoom</span><input id="inp-dyn-zoom" type="checkbox" checked /></label>
-              <label class="row-between"><span class="hint">🔊 Vehicle / Train BGM Sound</span><input id="inp-sound-on" type="checkbox" checked /></label>
-              <select id="sel-bgm-mode" style="margin-top:6px">
-                <option value="auto">Auto BGM (Vehicle)</option>
-                <option value="train">🚆 Train Track Rhythm + Horn</option>
-                <option value="car">🚗 Car Highway Engine</option>
-                <option value="flight">✈️ Airplane Jet Ambience</option>
-                <option value="off">🔇 Mute Audio</option>
-              </select>
-            </div>
-          </div>
-
-          <!-- RIGHT TAB 3: DEDICATED OUTRO & CELEBRATION TAB -->
-          <div id="rp-outro" class="rtab-pane hidden">
-            <div class="card card-gold">
-              <label class="lbl">🎬 Destination &amp; Outro Style</label>
-              <select id="sel-outro-style" style="margin-top:6px">
-                <option value="pop_zoom_neon" selected>🚀 Pop Zoom → Full Neon Overview</option>
-                <option value="orbit_zoom_neon">🎥 360° Orbit → Full Neon Overview</option>
-                <option value="smooth_neon">✨ Smooth Zoom-Out (Neon Route)</option>
-                <option value="hero_freeze">⚡ Instant Hero Freeze</option>
-              </select>
-              <label class="slider-lbl" style="margin-top:6px">Outro Hold <strong id="val-outro-dur">3.5s</strong><input id="inp-outro-dur" type="range" min="1.5" max="7.0" step="0.5" value="3.5" /></label>
-            </div>
-
-            <div class="card">
-              <label class="lbl">🎉 Destination Celebration</label>
-              <select id="sel-outro-fx" style="margin-top:6px">
-                <option value="confetti" selected>🎉 Mega Confetti Burst</option>
-                <option value="balloons">🎈 Balloons Pop</option>
-                <option value="sparkles">✨ Gold Sparkles</option>
-                <option value="none">None</option>
-              </select>
-              <label class="row-between" style="margin-top:8px"><span class="hint">⚡ Neon Route on Zoom-Out</span><input id="chk-outro-neon" type="checkbox" checked /></label>
-            </div>
-
-            <div class="card card-gold">
-              <div class="row-between">
-                <label class="lbl">📊 Ending Summary Card</label>
-                <button id="btn-preview-outro" type="button" class="btn-xs" title="Jump to Outro End Card">👁️ Preview</button>
-              </div>
-              <label style="display:block;font-size:10px;color:#94a3b8;margin-top:6px;">Ending CTA
-                <input id="inp-cta" type="text" placeholder="अगला रूट कौन सा? 👇 कमेंट करें" style="margin-top:2px;" />
-              </label>
-              <label class="row-between" style="margin-top:8px"><span class="hint">📏 Show Distance (KM)</span><input id="chk-outro-km" type="checkbox" checked /></label>
-              <label class="row-between" style="margin-top:4px"><span class="hint">⏱️ Show Time</span><input id="chk-outro-time" type="checkbox" checked /></label>
-              <label class="row-between" style="margin-top:4px"><span class="hint">💰 Show Cost (₹)</span><input id="chk-outro-cost" type="checkbox" checked /></label>
-              <label style="display:block;font-size:10px;color:#94a3b8;margin-top:8px;">Custom Summary Text (Optional override)
-                <input id="inp-outro-custom" type="text" placeholder="Blank = auto (e.g. 101 km • 1h 15m • ₹155)" style="margin-top:2px;" />
-              </label>
-            </div>
-          </div>
-
-          <!-- RIGHT TAB 4: LIVE CLOCK, REAL SUNLIGHT, ROUTE BAR & CLOUD SAVE -->
-          <div id="rp-clock" class="rtab-pane hidden">
-            <div class="card card-gold">
-              <div class="row-between">
-                <label class="lbl">🕰️ Clock &amp; Sun</label>
-                <input id="chk-clock-on" type="checkbox" checked />
-              </div>
-              <div class="row-between" style="margin:6px 0">
-                <span class="hint">Start Time</span>
-                <input id="inp-clock-start" type="time" value="06:30" style="width:120px;" />
-              </div>
-              <select id="sel-clock-style">
-                <option value="both" selected>🕰️ Analog + hh:mm AM/PM</option>
-                <option value="analog">🕰️ Analog Clock Only</option>
-                <option value="digital">⌚ Digital Only (hh:mm AM/PM)</option>
-              </select>
-              <label class="slider-lbl" style="margin-top:6px">Clock Size <strong id="val-clock-size">1.0x</strong><input id="inp-clock-size" type="range" min="0.5" max="1.8" step="0.1" value="1.0" /></label>
-              <label class="row-between" style="margin-top:4px"><span class="hint">☀️ Auto Sunlight</span><input id="chk-sunlight-on" type="checkbox" checked /></label>
-            </div>
-
-            <div class="card">
-              <label class="lbl">🧩 Draggable Cost &amp; KM Chips</label>
-              <!-- 💰 Cost Chip Controls -->
-              <div class="row-between" style="margin-top:6px">
-                <label class="row" style="gap:5px"><input id="chk-chip-cost" type="checkbox" checked /><span class="hint">💰 Cost (₹)</span></label>
-                <div class="row" style="gap:6px;align-items:center">
-                  <label class="row" style="gap:3px"><input id="chk-cost-bg" type="checkbox" checked /><span class="hint">BG</span></label>
-                  <input type="color" id="inp-cost-color" value="#facc15" style="width:24px;height:20px;border:none;padding:0;background:none;cursor:pointer;" />
-                </div>
-              </div>
-              <label class="slider-lbl">Cost Size <strong id="val-cost-size">16px</strong><input id="inp-cost-size" type="range" min="10" max="28" step="1" value="16" /></label>
-
-              <!-- 📍 KM Chip Controls (Off by default to avoid duplicate KM with Top Bar) -->
-              <div class="row-between" style="margin-top:8px;padding-top:6px;border-top:1px solid #1e2d48;">
-                <label class="row" style="gap:5px"><input id="chk-chip-km" type="checkbox" /><span class="hint">📍 KM Chip</span></label>
-                <div class="row" style="gap:6px;align-items:center">
-                  <label class="row" style="gap:3px"><input id="chk-km-bg" type="checkbox" checked /><span class="hint">BG</span></label>
-                  <input type="color" id="inp-km-color" value="#38bdf8" style="width:24px;height:20px;border:none;padding:0;background:none;cursor:pointer;" />
-                </div>
-              </div>
-              <label class="slider-lbl">KM Size <strong id="val-km-size">16px</strong><input id="inp-km-size" type="range" min="10" max="28" step="1" value="16" /></label>
-            </div>
-
-            <div class="card">
-              <label class="lbl">📊 Top Route Bar</label>
-              <label class="row-between"><span class="hint">Show Route Bar</span><input id="chk-hud-on" type="checkbox" checked /></label>
-              <label class="row-between"><span class="hint">Show Title</span><input id="chk-hud-title" type="checkbox" checked /></label>
-              <input id="inp-hud-title" type="text" placeholder="e.g. जौनपुर शाही पुल → मुंगरा बादशाहपुर" style="margin-top:4px" />
-              <div class="row-between" style="margin-top:6px">
-                <span class="hint">Title Color</span>
-                <input type="color" id="inp-hud-title-color" value="#facc15" style="width:30px;height:22px;padding:0;border:none;background:none;cursor:pointer;" />
-              </div>
-              <label class="slider-lbl">Title Font Size <strong id="val-hud-title-size">16px</strong><input id="inp-hud-title-size" type="range" min="12" max="26" step="1" value="16" /></label>
-              <div class="row" style="gap:10px;margin-top:4px">
-                <label class="row"><input id="chk-hud-time" type="checkbox" /><span class="hint">Time</span></label>
-                <label class="row"><input id="chk-hud-cost" type="checkbox" /><span class="hint">Cost ₹</span></label>
-                <label class="row"><input id="chk-hud-bg" type="checkbox" checked /><span class="hint">Dark BG</span></label>
-              </div>
-            </div>
-
-            <div class="card">
-              <label class="lbl">🛰️ Base Map</label>
-              <select id="inp-map-style">
-                <option value="esri_hd" selected>🛰️ Esri Ultra-HD (Sharpest)</option>
-                <option value="clean_sat">🌍 Google Satellite Clean</option>
-                <option value="hybrid_sat">🏷️ Google Hybrid (Place Names)</option>
-              </select>
-            </div>
-
-            <div class="card">
-              <label class="lbl">☁️ Cloud Save</label>
-              <input id="inp-save-name" type="text" placeholder="Route name..." />
-              <button id="btn-save-route" type="button" class="btn-secondary">💾 Save Current Route</button>
-              <div id="saved-routes-list" class="stops-list"></div>
-            </div>
+        <div id="quick-stop-popover" class="quick-stop-popover hidden">
+          <div class="popover-title">📍 इस स्थान पर स्टॉप जोड़ें</div>
+          <small id="popover-auto-km" class="coords-hint">गंतव्य से दूरी: -- km</small>
+          <input type="text" id="popover-stop-name" class="label-input" placeholder="हिंदी नाम लिखें (जैसे: पँवार)..." autocomplete="off" />
+          <div class="popover-btns">
+            <button type="button" id="btn-popover-cancel" class="btn-ghost-sm">Cancel</button>
+            <button type="button" id="btn-popover-save" class="btn-primary-sm">✓ Save Stop</button>
           </div>
         </div>
+      </div>
+
+      <aside class="preview-sidebar">
+        <div class="sidebar-head">
+          <h3>चुने हुए स्टॉप्स (<span id="preview-stops-count">0</span>)</h3>
+          <small class="sub-hint">रास्ता बदलने पर जो स्टॉप रास्ते से बाहर होंगे वे अपने आप हट जाएंगे</small>
+        </div>
+        <div id="preview-stops-list" class="preview-stops-list"></div>
       </aside>
-
-      <!-- CENTER STAGE: 9:16 PREVIEW + INTERACTIVE MAP PICKER + BOTTOM KEYFRAME TIMELINE -->
-      <main class="stage-right">
-        <div class="preview-viewport">
-          <div id="preview-frame" class="preview-frame">
-            <div id="map"></div>
-            <canvas id="overlay-canvas"></canvas>
-            <button id="btn-fullscreen" type="button" class="btn-fs-toggle" title="Fullscreen Preview"><span class="ms-ico">fullscreen</span></button>
-
-            <!-- CLEAN DRAGGABLE MAP PIN PICKER OVERLAY -->
-            <div id="pick-overlay" class="pick-overlay hidden">
-              <div class="pick-topbar">
-                <div id="pick-title" class="pick-title">🟢 Drag Map to Pin</div>
-                <div class="search-wrap" style="flex:1;">
-                  <input id="inp-pick-search" type="text" placeholder="Search place or paste Lat, Lng..." autocomplete="off" />
-                  <div id="dd-pick" class="search-dd hidden"></div>
-                </div>
-              </div>
-              <div class="pick-crosshair" aria-hidden="true">
-                <div class="crosshair-dot"></div>
-              </div>
-              <div class="pick-zoom-controls">
-                <button id="btn-pick-zoom-in" type="button" class="pick-zoom-btn" title="Zoom In">+</button>
-                <button id="btn-pick-zoom-out" type="button" class="pick-zoom-btn" title="Zoom Out">−</button>
-              </div>
-              <div class="pick-actions">
-                <span id="pick-coords-live" class="pick-coords-pill">25.74944, 82.68494</span>
-                <button id="btn-pick-labels" type="button" class="btn-secondary" title="Toggle Google Place Names while pinning">🏷️ Names: OFF</button>
-                <button id="btn-pick-lock" type="button" class="btn-primary">✅ Lock Pin Here</button>
-                <button id="btn-pick-cancel" type="button" class="btn-secondary">✕ Cancel</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- SLIM SINGLE-ROW PLAYBACK & EXPORT BAR (52px) -->
-        <div class="playback-bar">
-          <button id="btn-play" type="button" class="btn-primary btn-play-compact"><span class="ms-ico">play_arrow</span> Play</button>
-          <button id="btn-replay" type="button" class="btn-icon-sq" title="Replay"><span class="ms-ico">replay</span></button>
-          <input id="scrubber" type="range" min="0" max="1000" value="0" class="scrubber-inline" />
-          <span id="timecode-badge" class="tc-badge">0.0s / 28.0s</span>
-          <select id="inp-export-fps" class="res-select" title="Frame Rate">
-            <option value="30" selected>30 FPS</option>
-            <option value="60">60 FPS</option>
-          </select>
-          <select id="inp-export-res" class="res-select" title="Export Resolution">
-            <option value="720">720p</option>
-            <option value="1080" selected>1080p</option>
-          </select>
-          <button id="btn-export-mp4" type="button" class="btn-export"><span class="ms-ico">download</span> Export MP4</button>
-        </div>
-      </main>
-
-      <!-- RIGHT SIDEBAR: HOOK & TITLE, 3D/CAM, MAP/VIDHAN SABHA, BRAND & SUPABASE -->
-      
     </div>
   </section>
 
-  <div id="setup-alert-modal" class="alert-modal-overlay hidden">
-    <div class="alert-modal-card">
-      <div class="alert-modal-head">⚡ Setup Complete Karein</div>
-      <p class="alert-modal-sub">Play ya Export karne se pehle ye cheezein set karein:</p>
-      <ul id="setup-alert-list" class="alert-modal-list"></ul>
-      <button id="btn-close-alert" type="button" class="btn-primary" style="width:100%;margin-top:10px;">OK, Fix Now</button>
+  <!-- STEP 3: FULLSCREEN VIDEO STUDIO -->
+  <section id="studio-screen" class="studio-wrapper hidden">
+    <div class="studio-topbar">
+      <button type="button" id="btn-back-setup" class="btn-glass">← Edit Route</button>
+      <div class="studio-title-chip" id="studio-route-heading">मछलीशहर → जौनपुर</div>
+      <button type="button" id="btn-export-video" class="btn-export">⬇ Export 60fps MP4</button>
+    </div>
+
+    <div class="canvas-stage-area">
+      <div id="video-frame-container" class="video-frame ratio-9-16">
+        <div id="map-container"></div>
+        <canvas id="overlay-canvas"></canvas>
+
+        <!-- Clean Integer Speedometer + Mini Progress Bar HUD -->
+        <div id="telemetry-hud" class="telemetry-hud">
+          <div class="hud-top-row">
+            <div class="hud-speed-pill">
+              <span class="hud-speed-num" id="hud-speed">0</span>
+              <span class="hud-speed-unit">km/h</span>
+            </div>
+            <div class="hud-dist-pill">
+              <span id="hud-covered">0</span> / <span id="hud-total">0</span> km
+            </div>
+          </div>
+          <div class="hud-progress-track">
+            <div id="hud-progress-fill" class="hud-progress-fill"></div>
+            <div id="hud-progress-dot" class="hud-progress-dot"></div>
+          </div>
+        </div>
+
+        <!-- Export Recording Indicator -->
+        <div id="recording-pill" class="recording-pill hidden">
+          <span class="rec-dot"></span> Encoding MP4... <span id="rec-percent">0%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Live Control Dock -->
+    <div class="studio-dock">
+      <div class="scrubber-row">
+        <button type="button" id="btn-play-pause" class="btn-icon">❚❚</button>
+        <input type="range" id="timeline-scrubber" min="0" max="1000" value="0" />
+        <button type="button" id="btn-replay" class="btn-icon" title="Replay">↻</button>
+      </div>
+
+      <div class="live-adjust-row">
+        <button type="button" id="btn-live-theme" class="btn-theme-toggle" title="Switch Day/Night">🌙 Night</button>
+        <label class="mini-slider">
+          <span>Max km/h</span>
+          <input type="range" id="live-speed" min="5" max="180" step="5" value="60" />
+          <strong id="live-speed-val">60</strong>
+        </label>
+        <label class="mini-slider">
+          <span>Zoom</span>
+          <input type="range" id="live-zoom" min="9" max="18" step="0.5" value="14" />
+          <strong id="live-zoom-val">14</strong>
+        </label>
+        <label class="mini-slider">
+          <span>3D Tilt</span>
+          <input type="range" id="live-tilt" min="0" max="65" step="5" value="48" />
+          <strong id="live-tilt-val">48°</strong>
+        </label>
+        <label class="mini-slider" title="Zoom pulse intensity on major corners">
+          <span>Turn Zoom</span>
+          <input type="range" id="live-turn-zoom" min="0" max="100" step="10" value="40" />
+          <strong id="live-turn-zoom-val">40%</strong>
+        </label>
+        <label class="mini-slider" title="Braking slowdown on corners">
+          <span>Corner Brake</span>
+          <input type="range" id="live-turn-slow" min="0" max="100" step="10" value="55" />
+          <strong id="live-turn-slow-val">55%</strong>
+        </label>
+        <label class="mini-color" title="Bottom-Left Watermark Mode">
+          <span>Stamp</span>
+          <select id="live-wm-mode" style="padding:3px 6px; font-size:11px; border-radius:6px;">
+            <option value="off">Off</option>
+            <option value="date">Date</option>
+            <option value="datetime">Date+Time</option>
+          </select>
+        </label>
+        <input type="text" id="live-wm-text" placeholder="Watermark text..." style="width:115px; padding:4px 7px; font-size:11px; border-radius:6px;" />
+        <label class="mini-color">
+          <span>Covered</span>
+          <input type="color" id="live-path-color" value="#22c55e" />
+        </label>
+        <label class="mini-color">
+          <span>Road</span>
+          <input type="color" id="live-border-color" value="#1e293b" />
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- Interactive Map Pin Picker Modal -->
+  <div id="map-picker-modal" class="modal-backdrop hidden">
+    <div class="modal-card picker-modal-card">
+      <div class="picker-header">
+        <div>
+          <h3 id="picker-modal-title">📍 Pick Exact Location on Map</h3>
+          <p class="sub-hint" id="picker-place-name">नज़दीकी कस्बा/बाज़ार खोजें या Google Maps लिंक पेस्ट करें, फिर पिन ड्रैग करके सटीक जगह लॉक करें</p>
+        </div>
+        <div class="picker-top-controls">
+          <div class="segmented-group compact-seg" id="picker-layer-selector">
+            <button type="button" data-layer="hybrid" class="seg-btn active">🛰️ Hybrid</button>
+            <button type="button" data-layer="street" class="seg-btn">🗺️ Street</button>
+          </div>
+          <span id="picker-coords-readout" class="picker-coords-pill">25.74640, 82.68370</span>
+        </div>
+      </div>
+
+      <div class="picker-search-bar">
+        <input type="text" id="picker-search-input" placeholder="कस्बा/बाज़ार (जैसे: सिकरारा, मछलीशहर) या Google Maps लिंक पेस्ट करके Find दबाएं..." autocomplete="off" />
+        <button type="button" id="btn-picker-search" class="btn-secondary">🔍 Find</button>
+      </div>
+
+      <div id="picker-map-canvas" class="picker-map-box"></div>
+
+      <div class="modal-actions">
+        <button type="button" id="btn-cancel-picker" class="btn-ghost-sm">Cancel</button>
+        <button type="button" id="btn-confirm-picker" class="btn-primary-sm">✓ Confirm Pin</button>
+      </div>
     </div>
   </div>
 
-    <!-- STICKY MOBILE MODE BAR (Visible <= 820px inside Studio) -->
-  <nav id="mobile-mode-bar" class="mobile-mode-bar hidden" aria-label="Mobile Studio View">
-    <button id="btn-mob-edit" type="button" class="mob-mode-btn active"><span class="ms-ico">tune</span> Edit</button>
-    <button id="btn-mob-preview" type="button" class="mob-mode-btn"><span class="ms-ico">movie</span> Preview</button>
-  </nav>
-
-  <!-- LEFT SLIDE-OVER NAVIGATION DRAWER (☰) -->
-  <div id="nav-drawer-backdrop" class="drawer-backdrop hidden">
-    <aside id="nav-drawer" class="nav-drawer" aria-label="Studio Navigation">
-      <div class="drawer-head">
-        <div>
-          <div style="font-weight:800;font-size:14px;color:#f8fafc;">🟠 MapStudio <span class="pro">PRO v2</span></div>
-          <div id="drawer-user-info" style="font-size:11px;color:#94a3b8;margin-top:2px;">Creator</div>
-        </div>
-        <button id="btn-drawer-close" type="button" class="btn-xs" title="Close Menu">✕</button>
+  <!-- Manual Paste Fallback Modal -->
+  <div id="paste-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Paste Stops Table</h3>
+      <p class="sub-hint">Excel, Google Sheets या WhatsApp से कॉपी की गई टेबल यहाँ पेस्ट करें (जैसे: <code>सतहरिया  12</code>)</p>
+      <textarea id="paste-textarea" rows="6" placeholder="सतहरिया&#9;12&#10;मछलीशहर&#9;28&#10;सिकरारा&#9;14"></textarea>
+      <div class="modal-actions">
+        <button type="button" id="btn-cancel-paste" class="btn-ghost-sm">Cancel</button>
+        <button type="button" id="btn-apply-paste" class="btn-outline-sm">Fill Stops</button>
       </div>
-      <div class="drawer-body">
-        <div class="drawer-sec-lbl">Channels</div>
-        <div id="drawer-channels-list" class="drawer-list"></div>
-
-        <div class="drawer-sec-lbl">Workspace</div>
-        <div class="drawer-list">
-          <button id="btn-drawer-home" type="button" class="drawer-item"><span class="ms-ico">home</span> My Journeys (Home)</button>
-          <button id="btn-drawer-new" type="button" class="drawer-item"><span class="ms-ico">add_circle</span> Create New Journey</button>
-        </div>
-
-        <div class="drawer-sec-lbl">Studio Settings &amp; Backup</div>
-        <div class="drawer-list">
-          <button id="btn-export-json" type="button" class="drawer-item"><span class="ms-ico">download</span> Export Journey JSON</button>
-          <label class="drawer-item" style="cursor:pointer;margin:0;"><span class="ms-ico">upload_file</span> Import Journey JSON<input id="inp-import-json" type="file" accept=".json,application/json" class="hidden" /></label>
-          <button id="btn-drawer-admin-users" type="button" class="drawer-item hidden"><span class="ms-ico">manage_accounts</span> User Approvals (Admin)</button>
-        </div>
-      </div>
-      <div class="drawer-foot">
-        <button id="btn-drawer-logout" type="button" class="drawer-item drawer-logout"><span class="ms-ico">logout</span> Logout</button>
-      </div>
-    </aside>
+    </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast-box" class="toast hidden"></div>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@turf/turf@7.1.0/turf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
-      }
-    }
-  </script>
-  <script type="module" src="/js/app.js"></script>
-
-  <!-- ADMIN USERS APPROVAL MODAL -->
-  <div id="admin-users-modal" class="modal-backdrop hidden">
-    <div class="modal-card admin-modal-card">
-      <div class="modal-head">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="ms-ico" style="color:#facc15;">manage_accounts</span>
-          <h3 style="margin:0;font-size:15px;color:#f8fafc;">User Approvals &amp; Channel Access</h3>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button id="btn-admin-refresh" type="button" class="btn-xs" title="Refresh Users">↻ Refresh</button>
-          <button id="btn-admin-close" type="button" class="btn-xs">✕</button>
-        </div>
-      </div>
-      <div id="admin-users-body" class="admin-users-body">
-        <div class="hint" style="padding:16px;text-align:center;">⏳ Loading users...</div>
-      </div>
-    </div>
-  </div>
-
-
-  <!-- 1:1 WYSIWYG EXPORT MODAL (Zero Viewport Stretch) -->
-  <div id="export-modal" class="modal-backdrop hidden">
-    <div class="modal-card export-modal-card">
-      <div class="modal-head">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="ms-ico" style="color:#38bdf8;">movie</span>
-          <h3 style="margin:0;font-size:15px;color:#f8fafc;">Export 9:16 Video (1:1 WYSIWYG)</h3>
-        </div>
-        <button id="btn-exp-close" type="button" class="btn-xs">✕</button>
-      </div>
-      <div class="export-modal-body">
-        <div class="exp-meta-row">
-          <span class="hint">Format</span>
-          <strong style="font-size:12px;color:#f8fafc;">MP4 (H.264 + AAC Audio SFX)</strong>
-        </div>
-        <div class="row" style="gap:8px;margin-top:10px;">
-          <label style="flex:1;font-size:11px;color:#94a3b8;">Resolution
-            <select id="exp-modal-res" style="width:100%;margin-top:3px;">
-              <option value="720">720×1280 (HD Fast)</option>
-              <option value="1080" selected>1080×1920 (Full HD)</option>
-            </select>
-          </label>
-          <label style="flex:1;font-size:11px;color:#94a3b8;">Frame Rate
-            <select id="exp-modal-fps" style="width:100%;margin-top:3px;">
-              <option value="30" selected>30 FPS (Smooth)</option>
-              <option value="60">60 FPS (Ultra)</option>
-            </select>
-          </label>
-        </div>
-        <div id="exp-progress-wrap" class="exp-progress-wrap hidden">
-          <div class="row-between" style="margin-bottom:5px;">
-            <span id="exp-status-text" style="font-size:11.5px;color:#94a3b8;">Preparing frames...</span>
-            <strong id="exp-progress-pct" style="font-size:12px;color:#38bdf8;">0%</strong>
-          </div>
-          <div class="exp-bar-track"><div id="exp-progress-fill" class="exp-bar-fill" style="width:0%"></div></div>
-        </div>
-        <div class="row" style="gap:8px;margin-top:14px;">
-          <button id="btn-exp-start" type="button" class="btn-primary" style="flex:1;padding:9px 12px;font-size:13px;">⬇ Start Export</button>
-          <button id="btn-exp-cancel" type="button" class="btn-secondary" style="width:auto;padding:9px 14px;font-size:12px;">Cancel</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
+  <script src="./api-client.js"></script>
+  <script src="./location-picker.js"></script>
+  <script src="./vehicle-sprites.js"></script>
+  <script src="./route-kinematics.js"></script>
+  <script src="./route-preview.js"></script>
+  <script src="./map-engine.js"></script>
+  <script src="./exporter.js"></script>
+  <script src="./app.js"></script>
 </body>
 </html>
